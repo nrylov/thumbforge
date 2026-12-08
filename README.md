@@ -1,6 +1,8 @@
 # Thumbforge
 
-**Your addons. At your fingertips.**
+**Your addons. Within reach.**
+
+[Project website](https://nrylov.github.io/thumbforge/)
 
 A planned controller-first addon manager for handhelds and desktops, starting with World of Warcraft. Built for comfortable gamepad navigation, with equally capable keyboard, mouse, and touch interaction.
 
