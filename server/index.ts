@@ -1,0 +1,175 @@
+import http from 'node:http';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { createServer as createViteServer } from 'vite';
+import { catalog } from './catalog.ts';
+import { latestRelease } from './providers.ts';
+import {
+  initialize,
+  state,
+  install,
+  pin,
+  remove,
+  rollback,
+  scan,
+  suggestedRoots,
+  setAuto,
+  log,
+  dataRoot,
+} from './library.ts';
+import { variants, type Variant } from '../src/model.ts';
+const port = Number(process.env.PORT || 4173),
+  host = `127.0.0.1:${port}`,
+  token = randomBytes(32).toString('hex');
+await initialize();
+const production = process.argv.includes('--production');
+const vite = production
+  ? null
+  : await createViteServer({ server: { middlewareMode: true }, appType: 'spa' });
+let mutation = Promise.resolve();
+async function serialize<T>(fn: () => Promise<T>): Promise<T> {
+  let result!: T;
+  const run = mutation.then(async () => {
+    result = await fn();
+  });
+  mutation = run.catch(() => {});
+  await run;
+  return result;
+}
+const server = http.createServer(async (req, res) => {
+  const json = (status: number, data: unknown) => {
+    res.writeHead(status, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(JSON.stringify(data));
+  };
+  if (req.headers.host !== host) {
+    json(403, { error: `Open http://${host} instead.` });
+    return;
+  }
+  if (req.headers.origin && req.headers.origin !== `http://${host}`) {
+    json(403, { error: 'Cross-origin access refused.' });
+    return;
+  }
+  const url = new URL(req.url || '/', `http://${host}`);
+  if (url.pathname === '/api/bootstrap' && req.method === 'GET') {
+    json(200, { token });
+    return;
+  }
+  if (url.pathname.startsWith('/api/')) {
+    const supplied = String(req.headers['x-thumbforge-token'] || '');
+    if (
+      !/^([a-f0-9]{64})$/.test(supplied) ||
+      !timingSafeEqual(Buffer.from(supplied), Buffer.from(token))
+    ) {
+      json(403, { error: 'Reload Thumbforge to reconnect.' });
+      return;
+    }
+    try {
+      if (req.method === 'GET' && url.pathname === '/api/catalog') {
+        json(200, {
+          catalog,
+          providers: [
+            { id: 'github', name: 'GitHub Releases', status: 'active' },
+            {
+              id: 'curseforge',
+              name: 'CurseForge',
+              status: 'planned-primary',
+              message: 'Awaiting API approval. Not used by this prototype.',
+            },
+          ],
+        });
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/api/state') {
+        json(200, await serialize(state));
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/api/roots') {
+        json(200, { roots: suggestedRoots(), sandbox: dataRoot });
+        return;
+      }
+      if (req.method === 'GET' && url.pathname.startsWith('/api/release/')) {
+        const c = catalog.find((c) => c.id === url.pathname.split('/').pop());
+        if (!c) throw new Error('Unknown project.');
+        json(200, await latestRelease(c.provider, c.repo));
+        return;
+      }
+      if (req.method === 'POST') {
+        let raw = '';
+        for await (const chunk of req) {
+          raw += chunk;
+          if (raw.length > 8192) throw new Error('Request too large.');
+        }
+        const body = JSON.parse(raw || '{}');
+        if (url.pathname === '/api/scan') {
+          if (typeof body.path !== 'string') throw new Error('Folder path is required.');
+          json(200, await scan(body.path));
+          return;
+        }
+        if (url.pathname === '/api/settings') {
+          if (typeof body.autoUpdate !== 'boolean') throw new Error('Invalid update setting.');
+          await serialize(() => setAuto(body.autoUpdate));
+          json(200, await state());
+          return;
+        }
+        if (!variants.some((v) => v.id === body.variant) || !catalog.some((c) => c.id === body.id))
+          throw new Error('Unknown addon or variant.');
+        const v = body.variant as Variant;
+        await serialize(async () => {
+          if (url.pathname === '/api/install') await install(body.id, v);
+          else if (url.pathname === '/api/pin') {
+            if (typeof body.pinned !== 'boolean') throw new Error('Invalid pin setting.');
+            await pin(body.id, v, body.pinned);
+          } else if (url.pathname === '/api/remove') await remove(body.id, v);
+          else if (url.pathname === '/api/rollback') await rollback(body.id, v);
+          else throw new Error('Unknown action.');
+        });
+        json(200, await state());
+        return;
+      }
+      json(404, { error: 'Unknown endpoint.' });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : 'Unexpected error';
+      log(message, 'error');
+      json(400, { error: message });
+    }
+    return;
+  }
+  if (vite) {
+    vite.middlewares(req, res, () => {
+      res.writeHead(404);
+      res.end();
+    });
+    return;
+  }
+  try {
+    const requested = decodeURIComponent(url.pathname);
+    const file = requested === '/' ? 'index.html' : requested.slice(1);
+    const target = path.resolve('dist', file);
+    if (!target.startsWith(path.resolve('dist') + path.sep)) throw new Error();
+    const data = await fs.readFile(target);
+    res.writeHead(200, {
+      'Content-Type': target.endsWith('.js')
+        ? 'text/javascript'
+        : target.endsWith('.css')
+          ? 'text/css'
+          : target.endsWith('.svg')
+            ? 'image/svg+xml'
+            : 'text/html',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(data);
+  } catch {
+    res.writeHead(404);
+    res.end('Not found');
+  }
+});
+server.listen(port, '127.0.0.1', () =>
+  console.log(
+    `Thumbforge: http://${host}\nSandbox: ${dataRoot}\nLocal game scans are read-only. Installs write to the sandbox only.`,
+  ),
+);

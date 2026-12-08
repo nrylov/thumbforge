@@ -1,6 +1,8 @@
 # Architecture proposal
 
-Status: proposed; prove controller reliability before committing to the desktop shell.
+Status: long-term proposal; prove controller reliability before committing to the desktop shell.
+
+The current [local proof of concept](proof-of-concept.md) uses React/TypeScript plus a loopback-only Node server. It implements a GitHub provider interface, publisher-metadata compatibility checks, read-only scans, and isolated sandbox package management. Rust, Tauri, SQLite, native input, and real-game transactions below remain proposed.
 
 ## Stack
 

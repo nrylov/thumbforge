@@ -4,38 +4,60 @@
 
 [Project website](https://nrylov.github.io/thumbforge/)
 
-A planned controller-first addon manager for handhelds and desktops, starting with World of Warcraft. Built for comfortable gamepad navigation, with equally capable keyboard, mouse, and touch interaction.
+A controller-first addon manager for handhelds and desktops, starting with World of Warcraft. This repository now contains a **runnable local proof of concept**, built with React/TypeScript and a loopback-only Node server. It uses live GitHub releases and makes no CurseForge API requests.
 
-> Project inception: requirements and research only. No application, installers, or working provider integrations exist yet. Thumbforge is a working name; similar names exist and trademark/domain clearance has not been performed.
+## Run the prototype
+
+Requires Node.js 22 or newer and npm.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open **http://127.0.0.1:4173** (use this exact address, not `localhost`). The server binds only to your own computer. Press Ctrl+C in the terminal to stop it.
+
+```sh
+npm test       # Compatibility, archive safety, read-only scanning, sandbox lifecycle/recovery
+npm run build  # Type-check and create a production frontend
+npm start      # Serve the built frontend and local API
+```
+
+Do not expose this development server to a network. It is a local app prototype, not a hosted service.
+
+## What works today
+
+- One dropdown switches between WoW Forever, Retail, Classic Era, and Mists Classic, with a separate sandbox addon list for each.
+- Search/filter a curated catalog of BigWigs, WeakAuras, and AdvancedInterfaceOptions. Fetch actual latest GitHub releases and select files only when publisher `release.json` metadata declares the selected variant.
+- Download and extract real addon ZIPs into `.thumbforge/sandbox/` **instead of your game**. Packages are isolated per project and variant.
+- Install, update one/all, pin/unpin, remove, and restore a retained previous sandbox version. Rolling back pins that version.
+- Opt into update checks approximately every 15 minutes while the tab is open, subject to browser timer throttling. Pinned packages are skipped.
+- Scan a supplied local folder for WoW installation candidates and read addon TOC metadata. Scans never modify game files; existing addons remain unmanaged.
+- Navigate with keyboard, pointer, or experimental standard-mapped browser gamepads. On-screen keyboards support search and path entry.
+- Preserve installed sandbox packages, pins, and auto-update preference across restarts. Activity history is session-only.
+
+See [prototype scope and validation](docs/proof-of-concept.md) for limits and testing details. Native installers, actual game-folder writes, dependency resolution, manual ZIP import, full installation discovery, and native controller support are not implemented yet.
+
+## Provider direction
+
+GitHub releases and a curated searchable catalog let development proceed without CurseForge approval. **If approved, CurseForge is intended to become the primary catalog/provider**, with GitHub and other authorized sources available alongside it. Provider identities stay explicit; adding a provider must not silently replace an existing addon’s source. The implementation has a provider interface; only GitHub is active today.
+
+Catalog coverage depends on provider access and author distribution permissions. CurseForge-exclusive addons may require manual downloads and may not support automatic updates. “All addons” is a long-term discovery goal, not a promise of universal download access.
 
 ## Product direction
 
-- Discover local game installations, including Steam/Proton and Wine prefixes, with manual folder selection as a fallback.
-- Keep separate libraries for WoW Forever, Retail, Classic Era, and progression/other supported client variants.
-- Discover compatible addons through approved providers; install, update individually or together, pin versions, and opt into automatic updates.
-- Import existing addons without silently replacing local modifications; track dependencies and multi-folder packages.
-- Use every core flow with a controller: predictable focus, readable handheld layouts, contextual button prompts, and no hover-only controls.
-- Target Windows and Linux first; macOS next. Validate each operating system and CPU architecture independently.
+Comfortable controller navigation, readable handheld layouts, automatic installation discovery, compatible downloads, individual/bulk updates, opt-in automation, backups, dependencies, and safe adoption of existing addons. Support Windows and Linux first, then validate macOS and additional architectures independently. Feature parity initially refers to WoW addon management, not every game or service in CurseForge.
 
-Catalog coverage depends on provider access and author distribution permissions. “All addons” is a goal for discovery breadth, not a promise of universal download access. Feature parity refers initially to WoW addon management, not every game or service in CurseForge.
-
-## Provider strategy
-
-Start independently of CurseForge approval: use author-packaged GitHub releases and a curated searchable catalog, plus manual ZIP import. GitHub integration may use its public API; this is independence from the CurseForge API, not from all APIs. Add other providers after verifying access requirements. CurseForge is an optional later integration, not a launch dependency. CurseForge-exclusive addons may require manual downloads and may not support automatic updates.
+The longer-term desktop proposal is a Rust core with a Tauri shell. This Node/browser prototype lets us validate UI and package behavior before committing to the native stack. Steam Deck Gaming Mode and real controller hardware still need testing.
 
 ## Project documents
 
+- [Prototype scope, controls, and validation](docs/proof-of-concept.md)
 - [Product requirements and controller UX](docs/product.md)
 - [Architecture and platform proposal](docs/architecture.md)
 - [Provider research and API access](docs/providers.md)
 - [Implementation roadmap](docs/roadmap.md)
 
-## Development
-
-No toolchain is required to read this repository. The proposed implementation is a Rust core with a Tauri desktop shell and React/TypeScript UI, subject to a native controller proof of concept on real handheld hardware. No stack dependencies have been installed yet.
-
-The next milestone is a controller navigation spike followed by read-only WoW installation and addon discovery. See the roadmap for acceptance criteria.
-
 ## License
 
-License selection is pending. This repository does not yet grant an open-source license. The intent is to choose one before accepting external code contributions or publishing application code. Third-party addons retain their respective licenses and distribution permissions.
+License selection is pending. This repository does not yet grant an open-source license. Choose one before accepting external code contributions or distributing application releases. Third-party addons retain their own licenses and distribution permissions. Thumbforge remains a working name; trademark/domain clearance has not been performed.

@@ -1,6 +1,6 @@
 # Addon provider research
 
-Research date: December 8, 2026. Access and integration behavior must be reconfirmed before implementation. Provider support below describes potential integration paths, not working Thumbforge features.
+Research date: December 8, 2026. Access and integration behavior must be reconfirmed before implementation. The local prototype now implements GitHub latest-release metadata and sandbox downloads. Other providers below remain potential integration paths.
 
 ## Findings
 
@@ -47,4 +47,4 @@ Wago has an [addon catalog](https://addons.wago.io/); a publicly visible listing
 
 Exact Forever provider IDs, interface/build values, and directory names remain unverified in this repository. Validate against official provider responses and real client files before encoding mappings.
 
-CurseForge is optional future work and must not gate the initial release. Its application information above is retained for reference only. This approach still uses GitHub APIs where useful; no CurseForge key is needed. Manual imports remain available for unsupported sources, without promising automatic updates.
+CurseForge must not gate initial development. If access is approved, the intended direction is to make it the primary catalog/provider, retaining GitHub and other supported sources. Its application information above is retained for reference only. This approach still uses GitHub APIs where useful; no CurseForge key is needed. Manual imports remain available for unsupported sources, without promising automatic updates.

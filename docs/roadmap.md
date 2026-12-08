@@ -1,6 +1,6 @@
 # Roadmap
 
-All work below is planned; no application milestone has shipped.
+A [local proof of concept](proof-of-concept.md) now implements the initial UI, experimental browser gamepad navigation, curated GitHub catalog, read-only scan, and sandbox install/update/pin/rollback/automatic checks. Milestones below describe the full desktop product; native input, real-game integration, and distributable installers remain unfinished.
 
 ## 0. Foundations and access
 

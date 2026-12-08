@@ -6,6 +6,8 @@ Handheld users on SteamOS and other Linux gaming distributions, Windows handheld
 
 The initial parity target is discovery, install, import, update, uninstall, release-channel selection, version pinning, dependencies, changelogs, and automatic update settings for WoW addons. Cloud sync, modpacks, social features, advertising integrations, and support for other games require separate scope decisions.
 
+Use one game-version dropdown to switch the visible addon list and compatible discovery results, like CurseForge. “Separate libraries” means separate installation state behind this shared selector, not separate apps or windows.
+
 ## Main screens
 
 1. **Library:** detected games and installations, client variant, location, last scan, and missing/offline drive states. First run offers a fast scan and manual selection; an expanded scan lets the user choose drives/folders and cancel.

@@ -1,0 +1,68 @@
+export const variants = [
+  { id: 'forever', label: 'WoW Forever', flavor: 'forever' },
+  { id: 'retail', label: 'WoW Retail', flavor: 'mainline' },
+  { id: 'classic', label: 'Classic Era', flavor: 'classic' },
+  { id: 'mists', label: 'Mists Classic', flavor: 'mists' },
+] as const;
+export type Variant = (typeof variants)[number]['id'];
+export interface CatalogEntry {
+  id: string;
+  name: string;
+  repo: string;
+  provider: string;
+  author: string;
+  category: string;
+  description: string;
+  color: string;
+  monogram: string;
+}
+export interface ReleaseAsset {
+  name: string;
+  size: number;
+  browser_download_url: string;
+}
+export interface Release {
+  id: string;
+  tag: string;
+  publishedAt: string;
+  url: string;
+  body: string;
+  assets: ReleaseAsset[];
+  metadata: {
+    filename: string;
+    nolib?: boolean;
+    metadata: { flavor: string; interface: number }[];
+  }[];
+}
+export interface Installed {
+  projectId: string;
+  variant: Variant;
+  releaseId: string;
+  tag: string;
+  assetName: string;
+  folders: string[];
+  installedAt: string;
+  pinned: boolean;
+}
+export interface LocalAddon {
+  folder: string;
+  title: string;
+  version: string;
+  interfaces: string[];
+}
+export interface Installation {
+  path: string;
+  variant: Variant;
+  addons: LocalAddon[];
+}
+export interface Activity {
+  id: string;
+  date: string;
+  message: string;
+  kind: 'success' | 'error' | 'info';
+}
+export interface AppState {
+  installed: Installed[];
+  autoUpdate: boolean;
+  activity: Activity[];
+}

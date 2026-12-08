@@ -1,0 +1,1113 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  Gamepad2,
+  Grid2X2,
+  Layers,
+  Search,
+  Settings,
+  History,
+  ChevronDown,
+  Check,
+  Download,
+  RefreshCw,
+  FolderSearch,
+  ExternalLink,
+  Pin,
+  Trash2,
+  RotateCcw,
+  X,
+  Keyboard,
+  ShieldCheck,
+  LoaderCircle,
+  AlertCircle,
+  Package,
+  ArrowUpRight,
+} from 'lucide-react';
+import { api, connect } from './api';
+import { useController } from './input';
+import {
+  variants,
+  type Variant,
+  type CatalogEntry,
+  type Release,
+  type AppState,
+  type Installation,
+} from './model';
+import { compatibleAsset } from './compatibility';
+import './style.css';
+type Page = 'discover' | 'installed' | 'activity' | 'settings';
+const pages: Page[] = ['discover', 'installed', 'activity', 'settings'];
+const empty: AppState = { installed: [], autoUpdate: false, activity: [] };
+function App() {
+  const [page, setPage] = useState<Page>('discover'),
+    [variant, setVariant] = useState<Variant>('forever'),
+    [versionMenu, setVersionMenu] = useState(false),
+    [catalog, setCatalog] = useState<CatalogEntry[]>([]),
+    [releases, setReleases] = useState<Record<string, Release>>({}),
+    [releaseErrors, setReleaseErrors] = useState<Record<string, string>>({}),
+    [state, setState] = useState<AppState>(empty),
+    [ready, setReady] = useState(false),
+    [connectionError, setConnectionError] = useState(''),
+    [busy, setBusy] = useState(''),
+    [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null),
+    [query, setQuery] = useState(''),
+    [category, setCategory] = useState('All addons'),
+    [details, setDetails] = useState<CatalogEntry | null>(null),
+    [scanOpen, setScanOpen] = useState(false),
+    [scanPath, setScanPath] = useState(''),
+    [roots, setRoots] = useState<string[]>([]),
+    [sandbox, setSandbox] = useState(''),
+    [installations, setInstallations] = useState<Installation[]>([]),
+    [scanWarnings, setScanWarnings] = useState<string[]>([]),
+    [confirm, setConfirm] = useState<CatalogEntry | null>(null),
+    [keyboard, setKeyboard] = useState<'search' | 'path' | null>(null),
+    [shift, setShift] = useState(false);
+  const busyRef = useRef(false),
+    autoRef = useRef(false),
+    releaseRef = useRef(releases),
+    stateRef = useRef(state),
+    catalogRef = useRef(catalog);
+  releaseRef.current = releases;
+  stateRef.current = state;
+  catalogRef.current = catalog;
+  autoRef.current = state.autoUpdate;
+  const currentVariant = variants.find((v) => v.id === variant)!;
+  const modal = !!details || scanOpen || versionMenu || !!confirm || !!keyboard;
+  const focusBefore = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (modal) {
+      focusBefore.current = document.activeElement as HTMLElement;
+      const t = setTimeout(
+        () => document.querySelector<HTMLElement>('[role="dialog"] [data-nav]')?.focus(),
+        0,
+      );
+      return () => clearTimeout(t);
+    } else focusBefore.current?.focus();
+  }, [modal, details?.id, scanOpen, versionMenu, confirm?.id]);
+  useEffect(() => {
+    if (!keyboard) return;
+    const t = setTimeout(
+      () => document.querySelector<HTMLElement>('.virtual-keyboard [data-nav]')?.focus(),
+      0,
+    );
+    return () => clearTimeout(t);
+  }, [keyboard]);
+  async function fetchRelease(c: CatalogEntry) {
+    try {
+      const r = await api<Release>(`release/${c.id}`);
+      setReleases((v) => ({ ...v, [c.id]: r }));
+      setReleaseErrors((v) => {
+        const n = { ...v };
+        delete n[c.id];
+        return n;
+      });
+      return r;
+    } catch (e) {
+      const message = (e as Error).message;
+      setReleaseErrors((v) => ({ ...v, [c.id]: message }));
+      throw e;
+    }
+  }
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        await connect();
+        const [c, s, r] = await Promise.all([
+          api<{ catalog: CatalogEntry[] }>('catalog'),
+          api<AppState>('state'),
+          api<{ roots: string[]; sandbox: string }>('roots'),
+        ]);
+        if (!active) return;
+        setCatalog(c.catalog);
+        setState(s);
+        setRoots(r.roots);
+        setSandbox(r.sandbox);
+        setReady(true);
+        await Promise.allSettled(c.catalog.map(fetchRelease));
+      } catch (e) {
+        if (active) setConnectionError((e as Error).message);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+  async function run(label: string, fn: () => Promise<void>) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(label);
+    setNotice(null);
+    try {
+      await fn();
+    } catch (e) {
+      setNotice({ text: (e as Error).message, error: true });
+    } finally {
+      try {
+        setState(await api<AppState>('state'));
+      } catch {}
+      busyRef.current = false;
+      setBusy('');
+    }
+  }
+  async function action(c: CatalogEntry, kind: string, pinned?: boolean) {
+    await run(
+      `${kind === 'install' ? 'Downloading' : kind === 'pin' ? 'Saving' : 'Working on'} ${c.name}`,
+      async () => {
+        await api(kind, { id: c.id, variant, ...(pinned !== undefined ? { pinned } : {}) });
+        setNotice({
+          text:
+            kind === 'install'
+              ? `${c.name} is ready in your ${currentVariant.label} sandbox.`
+              : kind === 'pin'
+                ? 'Version pin saved.'
+                : kind === 'remove'
+                  ? 'Removed from sandbox.'
+                  : 'Previous version restored and pinned.',
+        });
+      },
+    );
+  }
+  async function updateAll(target?: Variant) {
+    await run('Checking sandbox updates', async () => {
+      const list = stateRef.current.installed.filter(
+        (i) => !i.pinned && (!target || i.variant === target),
+      );
+      let updated = 0;
+      const failures: string[] = [];
+      for (const i of list) {
+        const c = catalogRef.current.find((c) => c.id === i.projectId)!;
+        try {
+          const r = await fetchRelease(c);
+          const asset = compatibleAsset(r, i.variant);
+          if (asset && (r.id !== i.releaseId || asset.name !== i.assetName)) {
+            await api('install', { id: i.projectId, variant: i.variant });
+            updated++;
+          }
+        } catch (e) {
+          failures.push(`${c.name}: ${(e as Error).message}`);
+        }
+      }
+      setNotice({
+        text: failures.length
+          ? `${updated} updated. ${failures.join(' ')}`
+          : updated
+            ? `${updated} sandbox addon${updated === 1 ? '' : 's'} updated.`
+            : 'Your eligible sandbox addons are up to date.',
+        error: failures.length > 0,
+      });
+    });
+  }
+  useEffect(() => {
+    if (!ready) return;
+    const timer = setInterval(
+      () => {
+        if (autoRef.current && !busyRef.current) void updateAll();
+      },
+      15 * 60 * 1000,
+    );
+    return () => clearInterval(timer);
+  }, [ready]);
+  const controller = useController({
+    back: () => {
+      if (keyboard) setKeyboard(null);
+      else if (confirm) setConfirm(null);
+      else if (details) setDetails(null);
+      else if (scanOpen) setScanOpen(false);
+      else if (versionMenu) setVersionMenu(false);
+      else setPage('installed');
+    },
+    tab: (d) => {
+      if (!modal) setPage(pages[(pages.indexOf(page) + d + pages.length) % pages.length]);
+    },
+    update: () => {
+      if (!modal && ready) void updateAll(variant);
+    },
+  });
+  const installed = state.installed.filter((i) => i.variant === variant),
+    updates = installed.filter(
+      (i) =>
+        !i.pinned &&
+        releases[i.projectId] &&
+        compatibleAsset(releases[i.projectId], variant) &&
+        (releases[i.projectId].id !== i.releaseId ||
+          compatibleAsset(releases[i.projectId], variant)?.name !== i.assetName),
+    );
+  const displayed = catalog.filter(
+    (c) =>
+      (page !== 'installed' || installed.some((i) => i.projectId === c.id)) &&
+      (category === 'All addons' || c.category === category) &&
+      `${c.name} ${c.description} ${c.author}`.toLowerCase().includes(query.toLowerCase()),
+  );
+  async function doScan() {
+    await run('Scanning folders · read only', async () => {
+      const result = await api<{ installations: Installation[]; warnings: string[] }>('scan', {
+        path: scanPath,
+      });
+      setInstallations(result.installations);
+      setScanWarnings(result.warnings);
+      setScanOpen(false);
+      setPage('installed');
+      setNotice({
+        text: `Found ${result.installations.length} WoW installation candidate${result.installations.length === 1 ? '' : 's'}. Local addons stay unmanaged; no game files were changed.`,
+      });
+    });
+  }
+  const selectedRecord = details ? installed.find((i) => i.projectId === details.id) : undefined;
+  function renderCard(c: CatalogEntry) {
+    const r = releases[c.id],
+      asset = r && compatibleAsset(r, variant),
+      i = installed.find((i) => i.projectId === c.id),
+      error = releaseErrors[c.id],
+      needsUpdate = i && r && asset && (i.releaseId !== r.id || i.assetName !== asset.name);
+    return (
+      <article className="addon-card" key={c.id}>
+        <div className="card-heading">
+          <div className="addon-logo" style={{ '--addon': c.color } as React.CSSProperties}>
+            {c.monogram}
+          </div>
+          <div className="source">
+            <span className="source-dot" />
+            GitHub
+          </div>
+        </div>
+        <button data-nav className="card-title" onClick={() => setDetails(c)}>
+          {c.name}
+        </button>
+        <p className="author">by {c.author}</p>
+        <p className="description">{c.description}</p>
+        <div className="card-meta">
+          <span>{c.category}</span>
+          <span>{r ? r.tag : error ? 'Unavailable' : 'Checking release…'}</span>
+        </div>
+        <div className="card-bottom">
+          <span className={`compatibility ${asset ? 'supported' : ''}`}>
+            {i?.pinned ? (
+              <>
+                <Pin size={14} /> Pinned
+              </>
+            ) : asset ? (
+              <>
+                <Check size={15} /> Compatible release
+              </>
+            ) : r ? (
+              <>
+                <AlertCircle size={14} /> Not declared for this version
+              </>
+            ) : error ? (
+              'Could not fetch release'
+            ) : (
+              'Loading publisher metadata'
+            )}
+          </span>
+          {error ? (
+            <button
+              data-nav
+              className="small-button"
+              onClick={() => void fetchRelease(c).catch(() => {})}
+            >
+              Retry
+            </button>
+          ) : (
+            <button
+              data-nav
+              className={`small-button ${(!i || needsUpdate) && asset ? 'install' : ''}`}
+              disabled={!!busy || !asset || (!!i && !needsUpdate)}
+              onClick={() => void action(c, 'install')}
+            >
+              {busy.includes(c.name) ? (
+                <LoaderCircle className="spin" size={16} />
+              ) : i && !needsUpdate ? (
+                <Check size={16} />
+              ) : (
+                <Download size={16} />
+              )}{' '}
+              {i ? (needsUpdate ? 'Update' : 'Installed') : 'Try install'}
+            </button>
+          )}
+        </div>
+        {error && <p className="inline-error">{error}</p>}
+        {i && (
+          <div className="installed-tools">
+            <button data-nav onClick={() => void action(c, 'pin', !i.pinned)}>
+              <Pin size={14} />
+              {i.pinned ? 'Unpin' : 'Pin version'}
+            </button>
+            <button data-nav disabled={!!busy} onClick={() => setDetails(c)}>
+              Manage
+            </button>
+          </div>
+        )}
+      </article>
+    );
+  }
+  return (
+    <div className="app" data-nav-scope>
+      <aside className="sidebar" inert={modal}>
+        <a
+          className="brand"
+          href="#"
+          onClick={(e) => {
+            e.preventDefault();
+            setPage('discover');
+          }}
+          data-nav
+        >
+          <span className="brand-mark">
+            <Gamepad2 size={23} />
+          </span>
+          <span>
+            thumbforge<small>THE ADDON WORKSHOP</small>
+          </span>
+        </a>
+        <div className="nav-label">WORKSPACE</div>
+        <nav aria-label="Main navigation">
+          {(
+            [
+              { id: 'discover', label: 'Discover', Icon: Grid2X2 },
+              { id: 'installed', label: 'My addons', Icon: Layers },
+              { id: 'activity', label: 'Activity', Icon: History },
+              { id: 'settings', label: 'Settings', Icon: Settings },
+            ] as const
+          ).map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              data-nav
+              className={`nav-item ${page === id ? 'selected' : ''}`}
+              onClick={() => {
+                setPage(id);
+                setCategory('All addons');
+                setQuery('');
+              }}
+            >
+              <Icon size={19} />
+              {label}
+              {id === 'installed' && installed.length > 0 && (
+                <span className="nav-count">{installed.length}</span>
+              )}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="provider-indicator">
+            <span />
+            GitHub Releases source
+          </div>
+          <p>
+            CurseForge planned as primary,
+            <br />
+            pending API approval.
+          </p>
+          <div className="prototype-badge">
+            PROOF OF CONCEPT <span>0.1</span>
+          </div>
+        </div>
+      </aside>
+      <div className="workspace" inert={modal}>
+        <header className="topbar">
+          <div className="context">
+            <span className="game-icon">W</span>
+            <div>
+              <small>GAME VERSION</small>
+              <button
+                data-nav
+                className="version-picker"
+                aria-haspopup="dialog"
+                onClick={() => setVersionMenu(true)}
+              >
+                {currentVariant.label}
+                <ChevronDown size={16} />
+              </button>
+            </div>
+          </div>
+          <div className="topbar-right">
+            <span className="safe-pill">
+              <ShieldCheck size={15} />
+              Sandbox mode
+            </span>
+            <button data-nav className="secondary compact" onClick={() => setScanOpen(true)}>
+              <FolderSearch size={17} />
+              Scan for WoW
+            </button>
+          </div>
+        </header>
+        <main id="main">
+          <div className="page-heading">
+            <div>
+              <div className="eyebrow">YOUR NEXT SESSION, SORTED</div>
+              <h1>
+                {page === 'discover'
+                  ? 'Find your next essential.'
+                  : page === 'installed'
+                    ? 'Your setup, in one place.'
+                    : page === 'activity'
+                      ? 'Every change, accounted for.'
+                      : 'Make yourself at home.'}
+              </h1>
+              <p>
+                {page === 'discover'
+                  ? 'A small, curated collection. Direct from the people who build it.'
+                  : page === 'installed'
+                    ? `Manage your ${currentVariant.label} sandbox. Your game folders stay untouched.`
+                    : page === 'activity'
+                      ? 'Download results and errors from this server session.'
+                      : 'A few useful controls for this first iteration.'}
+              </p>
+            </div>
+            {page === 'installed' && (
+              <button
+                data-nav
+                className="primary"
+                disabled={!ready || !!busy}
+                onClick={() => void updateAll(variant)}
+              >
+                <RefreshCw size={17} className={busy ? 'spin' : ''} />
+                Update all{updates.length > 0 ? ` (${updates.length})` : ''}
+              </button>
+            )}
+          </div>
+          <div className="sandbox-notice">
+            <ShieldCheck size={18} />
+            <span>
+              <strong>A safe place to try things.</strong> Real downloads install into a separate
+              sandbox. Nothing writes to WoW yet.
+            </span>
+          </div>
+          {connectionError && (
+            <div className="notice error" role="alert">
+              <AlertCircle size={18} />
+              {connectionError} Start the local server and reload.
+            </div>
+          )}
+          {notice && (
+            <div
+              className={`notice ${notice.error ? 'error' : ''}`}
+              role={notice.error ? 'alert' : 'status'}
+            >
+              <span>{notice.text}</span>
+              <button aria-label="Dismiss message" data-nav onClick={() => setNotice(null)}>
+                <X size={16} />
+              </button>
+            </div>
+          )}
+          {busy && (
+            <div className="working" role="status">
+              <LoaderCircle className="spin" size={17} />
+              {busy}…
+            </div>
+          )}
+          {(page === 'discover' || page === 'installed') && (
+            <>
+              <div className="library-toolbar">
+                <div className="search-box">
+                  <Search size={18} />
+                  <input
+                    data-nav
+                    aria-label="Search curated addons"
+                    placeholder="Search addons, authors, or categories"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                  <button
+                    data-nav
+                    aria-label="Open search keyboard"
+                    onClick={() => setKeyboard('search')}
+                  >
+                    <Keyboard size={18} />
+                  </button>
+                </div>
+                <span className="result-count">
+                  {displayed.length} {displayed.length === 1 ? 'addon' : 'addons'}
+                </span>
+              </div>
+              <div className="category-list" aria-label="Filter by category">
+                {['All addons', 'Encounters', 'Interface', 'Utilities'].map((cat) => (
+                  <button
+                    data-nav
+                    aria-pressed={category === cat}
+                    key={cat}
+                    onClick={() => setCategory(cat)}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+              <div className="section-title">
+                <h2>{page === 'discover' ? 'The starter collection' : 'Sandbox addons'}</h2>
+                <span>{currentVariant.label} · GitHub Releases</span>
+              </div>
+              {!ready && !connectionError ? (
+                <div className="empty">
+                  <LoaderCircle className="spin" />
+                  Connecting to the workshop…
+                </div>
+              ) : displayed.length ? (
+                <div className="addon-grid">{displayed.map(renderCard)}</div>
+              ) : (
+                <div className="empty">
+                  <Package size={34} />
+                  <h3>
+                    {query || category !== 'All addons'
+                      ? 'No matching addons'
+                      : 'Your sandbox is a clean slate.'}
+                  </h3>
+                  <p>
+                    {query || category !== 'All addons'
+                      ? 'Try another search or category.'
+                      : 'Head to Discover and try a compatible addon. Installs stay separate for each WoW version.'}
+                  </p>
+                  <button
+                    data-nav
+                    className="secondary"
+                    onClick={() => {
+                      setPage('discover');
+                      setQuery('');
+                      setCategory('All addons');
+                    }}
+                  >
+                    Browse addons
+                  </button>
+                </div>
+              )}
+              {page === 'discover' && (
+                <p className="collection-note">
+                  Compatibility comes from the publisher’s release metadata. Missing support stays
+                  unavailable. This collection does not represent the full WoW addon catalog.
+                </p>
+              )}
+              {page === 'installed' && (
+                <section className="local-section">
+                  <div className="section-title">
+                    <h2>
+                      On your device <span className="read-only">READ ONLY</span>
+                    </h2>
+                    <button data-nav className="text-button" onClick={() => setScanOpen(true)}>
+                      Scan folders
+                    </button>
+                  </div>
+                  {installations.length === 0 ? (
+                    <p className="muted">
+                      Scan a WoW folder or a Wine / Proton prefix to see local addon information.
+                      Existing addons are never adopted or replaced automatically.
+                    </p>
+                  ) : (
+                    installations
+                      .filter((i) => i.variant === variant)
+                      .map((i) => (
+                        <div key={i.path} className="local-install">
+                          <h3>
+                            {variants.find((v) => v.id === i.variant)?.label}{' '}
+                            <span>Folder-based candidate · build unverified</span>
+                          </h3>
+                          <p className="path">{i.path}</p>
+                          {i.addons.length === 0 ? (
+                            <p>No addon TOCs found.</p>
+                          ) : (
+                            <div className="local-list">
+                              {i.addons.map((a) => (
+                                <div key={a.folder}>
+                                  <strong>{a.title}</strong>
+                                  <span>{a.version}</span>
+                                  <span>Unmanaged</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))
+                  )}
+                  {installations.length > 0 &&
+                    !installations.some((i) => i.variant === variant) && (
+                      <p className="muted">
+                        No scanned installations match this version. Switch the game version above
+                        to view other scan results.
+                      </p>
+                    )}
+                  {scanWarnings.map((w, i) => (
+                    <p className="inline-error" key={i}>
+                      {w}
+                    </p>
+                  ))}
+                </section>
+              )}
+            </>
+          )}
+          {page === 'activity' && (
+            <div className="activity-list">
+              {state.activity.length ? (
+                state.activity.map((a) => (
+                  <div className="activity-row" key={a.id}>
+                    {a.kind === 'error' ? (
+                      <AlertCircle size={20} />
+                    ) : a.kind === 'success' ? (
+                      <Check size={20} />
+                    ) : (
+                      <History size={20} />
+                    )}
+                    <div>
+                      <p>{a.message}</p>
+                      <small>{new Date(a.date).toLocaleTimeString()}</small>
+                    </div>
+                    <span className={`activity-kind ${a.kind}`}>{a.kind}</span>
+                  </div>
+                ))
+              ) : (
+                <div className="empty">
+                  <History size={32} />
+                  <h3>Nothing to report yet.</h3>
+                  <p>Install a sandbox addon to start your activity history.</p>
+                </div>
+              )}
+            </div>
+          )}
+          {page === 'settings' && (
+            <div className="settings-stack">
+              <section className="settings-panel">
+                <h2>Automatic updates</h2>
+                <p>
+                  Check installed, unpinned sandbox addons every 15 minutes while this browser tab
+                  is open. Closed tabs do not schedule updates. There is no background service.
+                </p>
+                <button
+                  data-nav
+                  role="switch"
+                  aria-checked={state.autoUpdate}
+                  className="switch-row"
+                  disabled={!ready || !!busy}
+                  onClick={() =>
+                    void run('Saving update settings', async () => {
+                      setState(await api('settings', { autoUpdate: !state.autoUpdate }));
+                    })
+                  }
+                >
+                  <span>Update sandbox addons automatically</span>
+                  <span className={`toggle ${state.autoUpdate ? 'on' : ''}`}>
+                    <i />
+                  </span>
+                </button>
+                <button
+                  data-nav
+                  className="secondary"
+                  disabled={!!busy || !ready}
+                  onClick={() => void updateAll()}
+                >
+                  Check all sandbox versions now
+                </button>
+              </section>
+              <section className="settings-panel">
+                <h2>Addon sources</h2>
+                <div className="source-setting">
+                  <div>
+                    <strong>GitHub Releases</strong>
+                    <p>
+                      Curated projects, author-packaged ZIPs, publisher compatibility metadata.
+                      Metadata is cached for 15 minutes to limit requests.
+                    </p>
+                  </div>
+                  <span className="status-tag">ACTIVE</span>
+                </div>
+                <div className="source-setting">
+                  <div>
+                    <strong>CurseForge</strong>
+                    <p>
+                      Planned primary source if API access is approved. This prototype makes no
+                      CurseForge requests.
+                    </p>
+                  </div>
+                  <span className="status-tag pending">PLANNED</span>
+                </div>
+              </section>
+              <section className="settings-panel">
+                <h2>Local workspace</h2>
+                <p>Sandbox downloads and settings are stored here:</p>
+                <code className="path">{sandbox || 'Connecting…'}</code>
+                <p>
+                  Game scanning is read-only. Sandbox packages are not yet written into a playable
+                  WoW installation.
+                </p>
+              </section>
+              <section className="settings-panel">
+                <h2>Input support</h2>
+                <p>
+                  Arrow keys move focus. Tab visits controls. Enter activates. Escape goes back.
+                  Standard-mapped gamepads use D-pad / left stick, A to select, B to go back, LB /
+                  RB to switch screens, and Y to update the selected version. On-screen keyboards
+                  are available for search and paths.
+                </p>
+                <p>
+                  Browser gamepad input is an experimental navigation spike. Native input and Steam
+                  Deck Gaming Mode still require hardware validation.
+                </p>
+              </section>
+            </div>
+          )}
+        </main>
+        <footer className="input-footer">
+          <span className="controller-state">
+            <Gamepad2 size={16} />
+            {controller === 'Keyboard & mouse'
+              ? controller
+              : 'Controller detected · ' +
+                (controller.length > 40 ? controller.slice(0, 40) + '…' : controller)}
+          </span>
+          <div>
+            <span>
+              <kbd>A / ↵</kbd>Select
+            </span>
+            <span>
+              <kbd>B / Esc</kbd>Back
+            </span>
+            <span>
+              <kbd>LB / RB</kbd>Views
+            </span>
+            <span>
+              <kbd>Y</kbd>Update all
+            </span>
+          </div>
+        </footer>
+      </div>
+      {modal && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !busy) {
+              if (keyboard) setKeyboard(null);
+              else {
+                setDetails(null);
+                setScanOpen(false);
+                setVersionMenu(false);
+                setConfirm(null);
+              }
+            }
+          }}
+        >
+          <section
+            className={`modal ${keyboard ? 'keyboard-modal' : ''}`}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="dialog-title"
+          >
+            {keyboard ? (
+              <>
+                <div className="modal-title">
+                  <h2 id="dialog-title">
+                    {keyboard === 'search' ? 'Search addons' : 'Folder path'}
+                  </h2>
+                  <button data-nav aria-label="Close keyboard" onClick={() => setKeyboard(null)}>
+                    <X />
+                  </button>
+                </div>
+                <div className="keyboard-value">
+                  {keyboard === 'search' ? query : scanPath}
+                  <span className="cursor">|</span>
+                </div>
+                <div className="virtual-keyboard">
+                  {'1234567890qwertyuiopasdfghjklzxcvbnm/\\:.-_()[]+@~'.split('').map((key, i) => (
+                    <button
+                      data-nav
+                      key={i}
+                      onClick={() =>
+                        keyboard === 'search'
+                          ? setQuery((v) => v + (shift ? key.toUpperCase() : key))
+                          : setScanPath((v) => v + (shift ? key.toUpperCase() : key))
+                      }
+                    >
+                      {shift ? key.toUpperCase() : key}
+                    </button>
+                  ))}
+                </div>
+                <div className="keyboard-actions">
+                  <button
+                    data-nav
+                    aria-pressed={shift}
+                    className="secondary"
+                    onClick={() => setShift((v) => !v)}
+                  >
+                    Shift {shift ? 'on' : 'off'}
+                  </button>
+                  <button
+                    data-nav
+                    className="secondary"
+                    onClick={() =>
+                      keyboard === 'search'
+                        ? setQuery((v) => v.slice(0, -1))
+                        : setScanPath((v) => v.slice(0, -1))
+                    }
+                  >
+                    Backspace
+                  </button>
+                  <button
+                    data-nav
+                    className="secondary"
+                    onClick={() =>
+                      keyboard === 'search' ? setQuery((v) => v + ' ') : setScanPath((v) => v + ' ')
+                    }
+                  >
+                    Space
+                  </button>
+                  <button
+                    data-nav
+                    className="secondary"
+                    onClick={() => (keyboard === 'search' ? setQuery('') : setScanPath(''))}
+                  >
+                    Clear
+                  </button>
+                  <button data-nav className="primary" onClick={() => setKeyboard(null)}>
+                    Done
+                  </button>
+                </div>
+                <p className="muted">Shift changes letter case. A physical keyboard also works.</p>
+              </>
+            ) : versionMenu ? (
+              <>
+                <div className="modal-title">
+                  <h2 id="dialog-title">Choose your WoW version</h2>
+                  <button
+                    data-nav
+                    aria-label="Close version picker"
+                    onClick={() => setVersionMenu(false)}
+                  >
+                    <X />
+                  </button>
+                </div>
+                <p className="muted">One workspace. A separate addon list for each version.</p>
+                <div className="version-options">
+                  {variants.map((v) => (
+                    <button
+                      data-nav
+                      key={v.id}
+                      aria-pressed={v.id === variant}
+                      onClick={() => {
+                        setVariant(v.id);
+                        setVersionMenu(false);
+                        setQuery('');
+                        setCategory('All addons');
+                      }}
+                    >
+                      <span className="game-icon">W</span>
+                      <span>
+                        {v.label}
+                        <small>
+                          {state.installed.filter((i) => i.variant === v.id).length} sandbox addons
+                        </small>
+                      </span>
+                      {v.id === variant && <Check size={20} />}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : scanOpen ? (
+              <>
+                <div className="modal-title">
+                  <h2 id="dialog-title">Find World of Warcraft</h2>
+                  <button
+                    data-nav
+                    aria-label="Close scan dialog"
+                    onClick={() => setScanOpen(false)}
+                  >
+                    <X />
+                  </button>
+                </div>
+                <p className="muted">
+                  Enter the WoW directory or a nearby parent folder. Scans are bounded to six levels
+                  and 2,500 folders, skip symbolic links, and never write to your game.
+                </p>
+                <label className="field-label" htmlFor="scan-path">
+                  Folder to scan
+                </label>
+                <div className="path-input">
+                  <input
+                    data-nav
+                    id="scan-path"
+                    placeholder="Absolute path to a folder"
+                    value={scanPath}
+                    onChange={(e) => setScanPath(e.target.value)}
+                  />
+                  <button
+                    data-nav
+                    aria-label="Open folder path keyboard"
+                    onClick={() => setKeyboard('path')}
+                  >
+                    <Keyboard size={20} />
+                  </button>
+                </div>
+                <div className="suggested-roots">
+                  {roots.map((r) => (
+                    <button data-nav key={r} onClick={() => setScanPath(r)}>
+                      {r}
+                    </button>
+                  ))}
+                </div>
+                <p className="muted">
+                  Detected folder names are candidates, not verified game builds. Local addons
+                  remain unmanaged.
+                </p>
+                <button
+                  data-nav
+                  className="primary"
+                  disabled={!!busy || !scanPath}
+                  onClick={() => void doScan()}
+                >
+                  <FolderSearch size={18} />
+                  {busy ? 'Scanning…' : 'Scan this folder'}
+                </button>
+              </>
+            ) : confirm ? (
+              <>
+                <div className="modal-title">
+                  <h2 id="dialog-title">Remove {confirm.name}?</h2>
+                </div>
+                <p className="muted">
+                  This removes its sandbox package and previous-version backup for{' '}
+                  {currentVariant.label}. Your WoW installation is untouched.
+                </p>
+                <div className="dialog-actions">
+                  <button data-nav className="secondary" onClick={() => setConfirm(null)}>
+                    Keep addon
+                  </button>
+                  <button
+                    data-nav
+                    className="danger"
+                    disabled={!!busy}
+                    onClick={() => {
+                      const c = confirm;
+                      setConfirm(null);
+                      void action(c, 'remove');
+                    }}
+                  >
+                    Remove from sandbox
+                  </button>
+                </div>
+              </>
+            ) : (
+              details && (
+                <>
+                  <div className="modal-title">
+                    <div className="details-title">
+                      <div
+                        className="addon-logo"
+                        style={{ '--addon': details.color } as React.CSSProperties}
+                      >
+                        {details.monogram}
+                      </div>
+                      <div>
+                        <h2 id="dialog-title">{details.name}</h2>
+                        <p>by {details.author} · GitHub</p>
+                      </div>
+                    </div>
+                    <button
+                      data-nav
+                      aria-label="Close addon details"
+                      onClick={() => setDetails(null)}
+                    >
+                      <X />
+                    </button>
+                  </div>
+                  <p className="muted">{details.description}</p>
+                  <div className="detail-facts">
+                    <span>
+                      Selected version<strong>{currentVariant.label}</strong>
+                    </span>
+                    <span>
+                      Latest upstream release
+                      <strong>{releases[details.id]?.tag || 'Unavailable'}</strong>
+                    </span>
+                    <span>
+                      Sandbox version<strong>{selectedRecord?.tag || 'Not installed'}</strong>
+                    </span>
+                  </div>
+                  <div className="dialog-actions">
+                    <a
+                      data-nav
+                      className="secondary"
+                      href={`https://github.com/${details.repo}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <ExternalLink size={16} />
+                      Author’s project
+                    </a>
+                    <button
+                      data-nav
+                      className="primary"
+                      disabled={
+                        !!busy ||
+                        !releases[details.id] ||
+                        !compatibleAsset(releases[details.id], variant) ||
+                        (!!selectedRecord &&
+                          (selectedRecord.pinned ||
+                            (selectedRecord.releaseId === releases[details.id]?.id &&
+                              selectedRecord.assetName ===
+                                compatibleAsset(releases[details.id], variant)?.name)))
+                      }
+                      onClick={() => void action(details, 'install')}
+                    >
+                      <Download size={17} />
+                      {selectedRecord ? 'Update sandbox' : 'Install in sandbox'}
+                    </button>
+                  </div>
+                  {selectedRecord && (
+                    <div className="manage-actions">
+                      <button
+                        data-nav
+                        className="secondary"
+                        disabled={!!busy}
+                        onClick={() => void action(details, 'pin', !selectedRecord.pinned)}
+                      >
+                        <Pin size={16} />
+                        {selectedRecord.pinned ? 'Unpin version' : 'Pin version'}
+                      </button>
+                      <button
+                        data-nav
+                        className="secondary"
+                        disabled={!!busy}
+                        onClick={() => void action(details, 'rollback')}
+                      >
+                        <RotateCcw size={16} />
+                        Roll back
+                      </button>
+                      <button
+                        data-nav
+                        className="text-button destructive"
+                        disabled={!!busy}
+                        onClick={() => {
+                          setConfirm(details);
+                          setDetails(null);
+                        }}
+                      >
+                        <Trash2 size={16} />
+                        Remove
+                      </button>
+                    </div>
+                  )}
+                  <h3 className="changelog-heading">Release notes</h3>
+                  <pre className="changelog">
+                    {releases[details.id]?.body ||
+                      releaseErrors[details.id] ||
+                      'Loading release details…'}
+                  </pre>
+                </>
+              )
+            )}
+            {busy && (
+              <div className="working" role="status">
+                <LoaderCircle className="spin" size={17} />
+                {busy}…
+              </div>
+            )}
+            {notice && (
+              <div
+                className={`notice ${notice.error ? 'error' : ''}`}
+                role={notice.error ? 'alert' : 'status'}
+              >
+                {notice.text}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+createRoot(document.getElementById('root')!).render(<App />);
