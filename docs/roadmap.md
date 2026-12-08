@@ -5,7 +5,7 @@ All work below is planned; no application milestone has shipped.
 ## 0. Foundations and access
 
 - Confirm working name, select open-source license, and document supported targets.
-- Request CurseForge access and investigate other providers' integration conditions.
+- Define a curated GitHub addon catalog and investigate other providers' integration conditions. CurseForge approval is not a launch requirement.
 - Test a Rust/Tauri shell with native controller events on Steam Deck Gaming Mode and Windows handheld hardware.
 - Prove focus navigation, button prompts, text entry, folder selection, connect/disconnect, and keyboard/mouse coexistence.
 
@@ -29,7 +29,8 @@ Exit: interrupted and malicious archives cannot escape the target or damage exis
 
 ## 3. Discover and manage
 
-- Integrate approved catalog providers and per-provider availability states.
+- Ship searchable curated GitHub catalog entries with author attribution, verified release-asset selection, supported variants, and upstream links.
+- Integrate additional approved providers and per-provider availability states as access permits.
 - Add search/filter/sort, details/changelogs, release channels, dependencies, and existing-addon adoption.
 - Support update one/all, pinning, modified-file warnings, and source conflict handling.
 
@@ -55,7 +56,7 @@ Exit: installable packages pass clean-machine smoke tests; advertise only verifi
 ## Decisions still needed
 
 - Open-source license and contributor policy.
-- Provider-approved authentication, backend cost, and author-support obligations.
+- GitHub rate-limit/cache strategy and optional authentication; provider-specific access and author-support obligations for later integrations.
 - Real hardware test coverage and minimum OS versions.
 - UI/input stack after the controller spike.
 - Closed-app scheduling and later game support, after the initial release.

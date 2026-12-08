@@ -37,12 +37,14 @@ Suggested project description:
 
 Wago has an [addon catalog](https://addons.wago.io/); a publicly visible listing alone does not establish API or redistribution rights. Contact the provider and verify integration conditions.
 
-## Initial integration recommendation
+## Adopted initial integration strategy
 
 1. Build a real install/update vertical slice against a small explicit set of author-published GitHub release assets, with verified flavor metadata.
-2. Apply for CurseForge access in parallel after credential architecture and estimated use are clear.
+2. Maintain a curated searchable catalog of upstream GitHub projects. Each entry records author attribution, upstream links, supported variants, and reviewed release-asset selection rules. Download packages from upstream; do not mirror archives. Unknown compatibility remains unknown until verified.
 3. Investigate Wago, WoWInterface, and TukUI supported integrations and their author-permission/revenue requirements.
-4. Add federated search with per-source status, attribution, and honest coverage descriptions.
+4. Add search over the curated catalog, then federated search as additional providers are supported, with per-source status, attribution, and honest coverage descriptions.
 5. Measure a representative addon list per client variant; document missing sources, stale files, and blocked downloads rather than claiming universal coverage.
 
 Exact Forever provider IDs, interface/build values, and directory names remain unverified in this repository. Validate against official provider responses and real client files before encoding mappings.
+
+CurseForge is optional future work and must not gate the initial release. Its application information above is retained for reference only. This approach still uses GitHub APIs where useful; no CurseForge key is needed. Manual imports remain available for unsupported sources, without promising automatic updates.

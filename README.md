@@ -19,6 +19,10 @@ A planned controller-first addon manager for handhelds and desktops, starting wi
 
 Catalog coverage depends on provider access and author distribution permissions. “All addons” is a goal for discovery breadth, not a promise of universal download access. Feature parity refers initially to WoW addon management, not every game or service in CurseForge.
 
+## Provider strategy
+
+Start independently of CurseForge approval: use author-packaged GitHub releases and a curated searchable catalog, plus manual ZIP import. GitHub integration may use its public API; this is independence from the CurseForge API, not from all APIs. Add other providers after verifying access requirements. CurseForge is an optional later integration, not a launch dependency. CurseForge-exclusive addons may require manual downloads and may not support automatic updates.
+
 ## Project documents
 
 - [Product requirements and controller UX](docs/product.md)

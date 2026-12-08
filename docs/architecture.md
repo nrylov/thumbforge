@@ -35,6 +35,10 @@ Plan → resolve dependencies → download → validate → stage → back up �
 
 Validate canonical paths before writes and guard against path races. Track ownership per folder to avoid deleting another addon or a shared dependency. Enforce disk space and extraction limits; honor provider checksums when present without treating legacy hashes as proof of author identity. Never execute downloaded installers, Lua, or packaging hooks.
 
+## Initial catalog
+
+Start with reviewed catalog metadata in version control: stable catalog identity, GitHub owner/repository, author credit and links, supported client variants, and release-asset matching rules. Do not treat the catalog as proof that a newly published release is compatible; validate each selected asset. Keep downloads upstream and cache metadata with rate-limit-aware refreshes. No CurseForge backend or credentials are required for the initial release.
+
 ## Provider access and secrets
 
 Adapters enforce rate limits, retries with jitter/Retry-After, caching, and provider-specific permissions. No scraping or guessed CDN URLs to bypass restrictions. Downloads go directly to approved URLs where permitted; validate schemes and redirects. Keep remote HTML away from privileged shell APIs.
