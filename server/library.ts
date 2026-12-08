@@ -3,8 +3,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import type { Variant, Installed, AppState, Installation } from '../src/model.ts';
-import { catalog } from './catalog.ts';
-import { latestRelease, downloadAsset } from './providers.ts';
+import { catalog, initializeCatalog } from './catalog.ts';
+import { latestCatalogRelease, downloadAsset } from './providers.ts';
 import { compatibleAsset, parseToc, safeArchive } from './core.ts';
 import {
   targets,
@@ -17,6 +17,7 @@ import {
   setManagedAuto,
 } from './managed.ts';
 import { gameBuild } from './game.ts';
+import { recordDownload, readDownloadHistory } from './download-history.ts';
 export { configureTarget } from './managed.ts';
 export const dataRoot = path.resolve(process.env.THUMBFORGE_DATA_DIR || '.thumbforge');
 let activity: AppState['activity'] = [];
@@ -39,6 +40,7 @@ async function atomicJSON(p: string, value: unknown) {
 }
 export async function initialize() {
   await fs.mkdir(dataRoot, { recursive: true });
+  await initializeCatalog();
   await initializeManaged();
   await activityWrite;
   try {
@@ -81,7 +83,13 @@ export async function state(): Promise<AppState> {
       }
     }
   for (const v of Object.keys(targets) as Variant[]) installed.push(...(await managedRecords(v)));
-  return { installed, autoUpdate, activity, targets: { ...targets } };
+  return {
+    installed,
+    autoUpdate,
+    activity,
+    targets: { ...targets },
+    downloads: await readDownloadHistory(),
+  };
 }
 export function log(message: string, kind: AppState['activity'][number]['kind'] = 'info') {
   activity = [
@@ -119,7 +127,7 @@ export async function install(id: string, v: Variant, automatic = false) {
   if (!c) throw new Error('Unknown catalog project.');
   const current = (await state()).installed.find((i) => i.projectId === id && i.variant === v);
   if (current?.pinned) throw new Error('Unpin this addon before updating.');
-  const release = await latestRelease(c.provider, c.repo),
+  const release = await latestCatalogRelease(c),
     asset = compatibleAsset(release, v);
   if (!asset)
     throw new Error('This release does not declare compatibility with the selected WoW version.');
@@ -130,7 +138,19 @@ export async function install(id: string, v: Variant, automatic = false) {
         '. Automatic dependency resolution is not yet available.',
     );
   if (current?.releaseId === release.id && current.assetName === asset.name) return;
-  const files = safeArchive(await downloadAsset(c.provider, asset));
+  const archiveBytes = await downloadAsset(c.provider, asset);
+  const files = safeArchive(archiveBytes);
+  await recordDownload(
+    {
+      provider: c.provider,
+      projectId: c.id,
+      releaseId: release.id,
+      version: release.tag,
+      fileName: asset.name,
+      variant: v,
+    },
+    archiveBytes,
+  );
   const dest = root(v, id),
     staging = `${dest}.stage-${randomUUID()}`,
     backup = `${dest}.previous`,

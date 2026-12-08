@@ -1,4 +1,5 @@
-import type { Release, ReleaseAsset } from '../src/model.ts';
+import { archiveLimits } from '../src/model.ts';
+import type { Release, ReleaseAsset, CatalogEntry } from '../src/model.ts';
 import { curseforgeRelease, curseforgeDownload, clearCurseforgeCache } from './curseforge.ts';
 import { githubRelease, limitedFetch, clearGithubCache } from './github.ts';
 export interface AddonProvider {
@@ -39,5 +40,17 @@ export async function downloadAsset(providerId: string, asset: ReleaseAsset) {
   if (!provider) throw new Error('Unavailable source.');
   return provider.download
     ? provider.download(asset)
-    : limitedFetch(asset.browser_download_url, 30 * 1024 * 1024);
+    : limitedFetch(asset.browser_download_url, archiveLimits.downloadBytes);
+}
+
+export async function latestCatalogRelease(entry: CatalogEntry, refresh = false) {
+  const match =
+    entry.discovered && entry.provider === 'github' ? entry.id.match(/^github-(\d+)$/) : null;
+  if (match) {
+    const id = Number(match[1]);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Invalid repository identity.');
+    if (refresh) clearGithubCache(entry.repo, id);
+    return githubRelease(entry.repo, id);
+  }
+  return latestRelease(entry.provider, entry.repo, refresh);
 }

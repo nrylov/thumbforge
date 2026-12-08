@@ -1,20 +1,21 @@
-# Local proof of concept · iteration 3
+# Local proof of concept · iteration 4
 
 ## Purpose
 
-Exercise controller-oriented navigation and real WoW addon management using a curated collection from GitHub and CurseForge. The proof of concept runs in the browser, with React/TypeScript and a loopback-only Node server. It can install addons into a selected, verified local WoW installation.
+Exercise controller-oriented navigation, live GitHub repository search, and real WoW addon management. The proof of concept runs in the browser, with React/TypeScript and a loopback-only Node server. It can install addons into a selected, verified local WoW installation and supports ControllerForever through CurseForge’s official known-project API.
 
 Use `npm ci && npm run dev`, then visit `http://127.0.0.1:4173`. Host and origin checks protect local filesystem APIs from cross-origin requests and DNS rebinding. Local API calls also require a per-process session token. GitHub uses its unauthenticated rate limits. For CurseForge, system `curl` and an authorized API key are required. Go to **Settings → Addon sources → Connect for this session**, or set `CURSEFORGE_API_KEY` in the server environment at startup. **Disconnect** clears the active key and cache. Thumbforge keeps credentials in backend memory and never saves them to disk or returns them to the browser.
 
 ## Interface and controls
 
-Discover, My addons, Activity, and Settings share one WoW version dropdown. Selection controls the displayed library, compatibility checks, and real or sandbox destination. Search, source and category filters, sorting by recommendation, name or release date, and a cache-bypassing refresh are available in the addon views. My addons shows installed versions and flags local modifications. Addon details show the available release, rollback availability, and a per-addon automatic-update switch.
+Discover, My addons, Activity, and Settings share one WoW version dropdown. Selection controls the displayed library, compatibility checks, and real or sandbox destination. Discover and My addons default to **Rows** and share a browser-saved **Rows/Grid** preference. They offer source and category filters, sorting, and a cache-bypassing release refresh. My addons filters installed addons locally, shows installed versions, and flags local modifications. Addon details show the available release, rollback availability, and a per-addon automatic-update switch.
 
 | Input | Behavior |
 | --- | --- |
 | Arrow keys | Move between visible actionable controls by direction, outside text inputs |
 | Tab / Shift+Tab | Sequential focus, contained within an open modal |
 | Enter / Space | Activate focused buttons using normal browser semantics |
+| Enter in Discover search | Submit a GitHub search |
 | Escape | Close keyboard/dialog, otherwise return to My addons |
 | Standard gamepad D-pad / left stick | Directional focus with deadzone and repeat delay |
 | Gamepad A / B | Select / back |
@@ -26,9 +27,11 @@ Gamepad support uses the browser's standard mapping. Some controllers require pr
 
 ## Live data and compatibility
 
-The curated catalog is in `server/catalog.ts`. The GitHub and CurseForge adapters implement `AddonProvider` from `server/providers.ts`. Both return normalized release information. The client displays compatibility and the server enforces it on installation. Release metadata is cached in memory for 15 minutes. Refresh bypasses that cache.
+The local startup API returns the four starter entries defined in `server/catalog.ts` and any installed community addons. The GitHub and CurseForge adapters return normalized release information. The client displays compatibility and the server enforces it on installation. Release metadata is cached in memory for 15 minutes. Refresh bypasses that cache.
 
-GitHub latest releases come from the official API. Author-supplied `release.json` assets map package filenames to client flavors. The CurseForge adapter retrieves ControllerForever by known project ID `1715514` and selects the latest available stable file from the returned list. It maps publisher game-version-type metadata and version numbers to client flavors and interfaces. Missing compatibility metadata blocks installation. Real destinations require the exact interface version derived from the installed Battle.net build. The prototype checks the selected latest stable release and does not search older releases for a flavor match.
+Discover searches public GitHub repositories when the user chooses **Search** or presses **Enter**. Use addon keywords, an exact `owner/repo`, or an HTTPS GitHub repository URL. Keyword search looks for WoW-related Lua repositories and returns up to 10 results per page over 10 pages. The server caches search results for five minutes. The UI discards stale responses and distinguishes no matches, partial results, and request errors. The CurseForge source filter shows known projects locally.
+
+Use **Check release** on a community GitHub result to look up the latest stable release. A repository match gives no assurance that a packaged addon is available. GitHub releases require publisher-supplied `release.json` metadata matching the package and client flavor. The CurseForge adapter retrieves ControllerForever by known project ID `1715514` and maps publisher game-version-type metadata and version numbers to client flavors and interfaces. Both sources require the exact interface version derived from the installed Battle.net build for real destinations. The prototype checks the selected latest stable release. Selecting **Install** on a community result saves the source record locally so it remains available for updates after restart.
 
 ControllerForever is featured in Discover. Its details link to the author’s project and prompt the user to enable WoW Forever’s built-in Gamepad UI. BigWigs, WeakAuras, and AdvancedInterfaceOptions are also in the starter collection. Compatibility and availability depend on upstream releases. Addon archives stay upstream and remote release notes render as text.
 
@@ -80,5 +83,11 @@ Native packaging, physical controller input, and Steam Deck runtime behavior rem
 
 1. Validate controller-only text and folder input on the ROG Xbox Ally X and Steam Deck, then decide the native input and packaging path.
 2. Expand installation and build mapping, automatic dependency resolution, unmanaged-addon adoption, and shared-folder ownership checks.
-3. Expand the curated catalog, add beta and alpha release channels, and implement manual ZIP import with compatibility checks.
+3. Expand discovery coverage, add beta and alpha release channels, and implement manual ZIP import with compatibility checks.
 4. Add full CurseForge catalog discovery after approval, preserving source attribution and author distribution settings.
+
+## Download records and local browser experiment
+
+Validated downloads now have metadata-only records in `.thumbforge/download-history.json`, capped at 200 entries. Each records source, project/release ID, version, filename, variant, selected destination, actual byte size, download time, and a SHA-256 digest. A download is not an installed addon; the installed-package manifests remain authoritative for updates and removal. Package limits are 128 MiB compressed, 128 MiB per extracted file, and 512 MiB total extraction.
+
+A separate, local-only browser companion is being tested outside the tracked repository. It uses an ordinary headed browser with Show/Hide controls, pauses and brings the window forward for human verification, and records completed browser downloads separately. It does not solve or bypass CAPTCHAs. Its public-page parser and browser download flow pass local fixtures; live CurseForge search returned ten Questie results with the browser minimized. The live ControllerForever download flow is still being validated. This companion is not the shared app’s active catalog provider.

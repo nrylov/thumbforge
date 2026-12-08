@@ -6,7 +6,7 @@ Handheld users on SteamOS and other Linux gaming distributions, Windows handheld
 
 The initial parity target is discovery, install, import, update, uninstall, release-channel selection, version pinning, dependencies, changelogs, and automatic update settings for WoW addons. Cloud sync, modpacks, social features, advertising integrations, and support for other games require separate scope decisions.
 
-Iteration 3 covers a curated GitHub and CurseForge catalog and core management flows. Full CurseForge search, automatic dependency resolution, beta and alpha release channels, manual ZIP import, and unmanaged-addon adoption remain open. Native packaging and physical controller validation are also pending. [Prototype scope](proof-of-concept.md)
+Iteration 4 adds live public GitHub repository search to the starter collection and core management flows. Discover and My addons default to rows and share a saved grid option. Full CurseForge search, automatic dependency resolution, beta and alpha release channels, manual ZIP import, and unmanaged-addon adoption remain open. Native packaging and physical controller validation are also pending. [Prototype scope](proof-of-concept.md)
 
 Use one game-version dropdown to switch the visible addon list and compatible discovery results, like CurseForge. “Separate libraries” means separate installation state behind this shared selector, not separate apps or windows.
 

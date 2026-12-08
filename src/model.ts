@@ -1,3 +1,8 @@
+export const archiveLimits = {
+  downloadBytes: 128 * 1024 * 1024,
+  fileBytes: 128 * 1024 * 1024,
+  expandedBytes: 512 * 1024 * 1024,
+} as const;
 export const variants = [
   { id: 'forever', label: 'WoW Forever', flavor: 'forever' },
   { id: 'retail', label: 'WoW Retail', flavor: 'mainline' },
@@ -17,6 +22,7 @@ export interface CatalogEntry {
   monogram: string;
   website?: string;
   featured?: boolean;
+  discovered?: boolean;
   setup?: string;
 }
 export interface ReleaseAsset {
@@ -79,4 +85,29 @@ export interface AppState {
   autoUpdate: boolean;
   activity: Activity[];
   targets: Partial<Record<Variant, string>>;
+  downloads: DownloadRecord[];
+}
+
+export interface AddonSearchResponse {
+  items: CatalogEntry[];
+  total: number;
+  page: number;
+  hasMore: boolean;
+  incomplete: boolean;
+  source: 'github';
+  cached: boolean;
+}
+
+export interface DownloadRecord {
+  id: string;
+  provider: string;
+  projectId: string;
+  releaseId: string;
+  version: string;
+  fileName: string;
+  variant: string;
+  targetPath?: string;
+  bytes: number;
+  sha256: string;
+  downloadedAt: string;
 }

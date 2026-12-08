@@ -2,7 +2,7 @@
 
 Status: long-term proposal; prove controller reliability before committing to the desktop shell.
 
-The local proof of concept uses React/TypeScript plus a loopback-only Node server. It implements GitHub and known-project CurseForge adapters, publisher compatibility checks, read-only scans, verified Battle.net installation selection, and sandbox and real AddOns transactions with hash-based modification checks and recovery journals. It also persists destination preferences, per-addon update policy, and the latest 100 activity entries. Rust, Tauri, SQLite, and native input are desktop proposals. [Prototype scope](proof-of-concept.md)
+The local proof of concept uses React/TypeScript plus a loopback-only Node server. It implements live GitHub repository search, a known-project CurseForge adapter, publisher compatibility checks, read-only scans, verified Battle.net installation selection, and sandbox and real AddOns transactions with hash-based modification checks and recovery journals. It also persists destination preferences, per-addon update policy, and the latest 100 activity entries. Rust, Tauri, SQLite, and native input are desktop proposals. [Prototype scope](proof-of-concept.md)
 
 ## Stack
 
@@ -39,7 +39,9 @@ Validate canonical paths before writes and guard against path races. Track owner
 
 ## Initial catalog
 
-Keep stable catalog identities, provider project IDs, author credit, and upstream links in version control. Iteration 3 uses three GitHub projects and ControllerForever, CurseForge project `1715514`. Validate each selected asset using publisher metadata. Real installs require an exact match with the interface derived from the local build. Keep downloads upstream and cache release metadata in memory for 15 minutes, with an explicit manual refresh.
+Keep stable starter catalog identities, provider project IDs, author credit, and upstream links in version control. Iteration 4 extends the four starter entries with public GitHub repository search. The loopback server caches pages for five minutes and uses GitHub repository IDs for community entries. Choosing install persists the source identity in the app data directory for later updates. The startup API includes community entries with installed packages.
+
+Validate each selected asset using publisher metadata. Real installs require an exact match with the interface derived from the local build. Keep downloads upstream and cache release metadata in memory for 15 minutes, with an explicit manual refresh.
 
 ## Provider access and secrets
 

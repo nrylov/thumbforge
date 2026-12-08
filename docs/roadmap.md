@@ -1,6 +1,6 @@
 # Roadmap
 
-Iteration 3 implements experimental browser gamepad navigation, a curated GitHub and CurseForge catalog, read-only scanning, and sandbox and real-game addon management. It adds installed versions, local modification health, rollback availability, per-addon automatic-update opt-outs, and persistent activity. ControllerForever 3.9.65 installed alongside BigWigs on macOS WoW Forever 1.60.1.71309. After macOS UI and core validation, the next hardware target is Windows on the ROG Xbox Ally X. [Prototype scope and validation](proof-of-concept.md)
+Iteration 4 adds live GitHub repository search, per-result release checks, and a saved Rows/Grid preference. My addons filters installed packages locally. The prototype also supports experimental browser gamepad navigation, read-only scanning, and sandbox and real-game addon management. ControllerForever 3.9.65 installed alongside BigWigs on macOS WoW Forever 1.60.1.71309. After macOS UI and core validation, the next hardware target is Windows on the ROG Xbox Ally X. [Prototype scope and validation](proof-of-concept.md)
 
 ## 0. Foundations and access
 
@@ -29,7 +29,7 @@ Exit: interrupted and malicious archives cannot escape the target or damage exis
 
 ## 3. Discover and manage
 
-- Expand the searchable curated catalog and its source and category filters, sorting, and release details. Preserve author attribution, compatibility checks, and upstream links.
+- Improve relevance and coverage in the live GitHub repository search, and expand source and category filters, sorting, and release details. Preserve author attribution, compatibility checks, and upstream links.
 - Add full CurseForge catalog search after approval. Integrate additional authorized providers with distinct availability states.
 - Add beta and alpha release channels, automatic dependency resolution, manual ZIP import, and unmanaged-addon adoption. The current CurseForge adapter blocks files with required external dependencies.
 - Extend source conflict handling for a growing catalog while preserving individual and bulk updates, pins, and local modification warnings.

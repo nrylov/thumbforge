@@ -3,9 +3,10 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
-import { catalog } from './catalog.ts';
+import { catalog, findCatalogEntry, registerDiscoveries, persistCatalogEntry } from './catalog.ts';
+import { searchAddons } from './search.ts';
 import { curseforgeStatus, testCurseforgeKey, setCurseforgeKey } from './curseforge.ts';
-import { latestRelease } from './providers.ts';
+import { latestCatalogRelease } from './providers.ts';
 import {
   initialize,
   state,
@@ -72,9 +73,20 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
+      if (req.method === 'GET' && url.pathname === '/api/search') {
+        const result = await searchAddons(
+          url.searchParams.get('q') || '',
+          Number(url.searchParams.get('page') || '1'),
+        );
+        json(200, { ...result, items: registerDiscoveries(result.items) });
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/api/catalog') {
+        const current = await state();
         json(200, {
-          catalog,
+          catalog: catalog.filter(
+            (c) => !c.discovered || current.installed.some((i) => i.projectId === c.id),
+          ),
           providers: [
             { id: 'github', name: 'GitHub Releases', status: 'active' },
             {
@@ -120,9 +132,9 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (req.method === 'GET' && url.pathname.startsWith('/api/release/')) {
-        const c = catalog.find((c) => c.id === url.pathname.split('/').pop());
+        const c = findCatalogEntry(url.pathname.split('/').pop() || '');
         if (!c) throw new Error('Unknown project.');
-        json(200, await latestRelease(c.provider, c.repo, url.searchParams.get('refresh') === '1'));
+        json(200, await latestCatalogRelease(c, url.searchParams.get('refresh') === '1'));
         return;
       }
       if (req.method === 'POST') {
@@ -172,12 +184,14 @@ const server = http.createServer(async (req, res) => {
           json(200, await state());
           return;
         }
-        if (!variants.some((v) => v.id === body.variant) || !catalog.some((c) => c.id === body.id))
+        if (!variants.some((v) => v.id === body.variant) || !findCatalogEntry(body.id))
           throw new Error('Unknown addon or variant.');
         const v = body.variant as Variant;
         await serialize(async () => {
-          if (url.pathname === '/api/install') await install(body.id, v, body.automatic === true);
-          else if (url.pathname === '/api/addon-settings') {
+          if (url.pathname === '/api/install') {
+            await persistCatalogEntry(body.id);
+            await install(body.id, v, body.automatic === true);
+          } else if (url.pathname === '/api/addon-settings') {
             if (typeof body.autoUpdate !== 'boolean') throw new Error('Invalid update policy.');
             await setAddonAuto(body.id, v, body.autoUpdate);
           } else if (url.pathname === '/api/pin') {
@@ -193,7 +207,7 @@ const server = http.createServer(async (req, res) => {
       json(404, { error: 'Unknown endpoint.' });
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Unexpected error';
-      log(message, 'error');
+      if (url.pathname !== '/api/search') log(message, 'error');
       json(400, { error: message });
     }
     return;

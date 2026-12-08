@@ -1,3 +1,4 @@
+import { archiveLimits } from '../src/model.ts';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import type { Release, ReleaseAsset } from '../src/model.ts';
@@ -253,7 +254,11 @@ export async function curseforgeDownload(asset: ReleaseAsset) {
     throw new Error(
       'A valid publisher checksum is required before installing this CurseForge file.',
     );
-  const data = await curseforgeRequest(asset.browser_download_url, 30 * 1024 * 1024, false);
+  const data = await curseforgeRequest(
+    asset.browser_download_url,
+    archiveLimits.downloadBytes,
+    false,
+  );
   if (asset.sha1 && createHash('sha1').update(data).digest('hex') !== asset.sha1.toLowerCase())
     throw new Error(
       'The downloaded archive does not match the publisher checksum. Nothing was installed.',

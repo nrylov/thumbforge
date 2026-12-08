@@ -1,3 +1,4 @@
+import { archiveLimits } from '../src/model.ts';
 import { unzipSync } from 'fflate';
 export { compatibleAsset } from '../src/compatibility.ts';
 
@@ -21,8 +22,8 @@ export function parseToc(text: string, fallback: string) {
   };
 }
 export function safeArchive(bytes: Uint8Array): Record<string, Uint8Array> {
-  if (bytes.length > 30 * 1024 * 1024)
-    throw new Error('Archive exceeds the 30 MB prototype limit.');
+  if (bytes.length > archiveLimits.downloadBytes)
+    throw new Error('Archive exceeds the 128 MiB download limit.');
   // Inspect central directory before extraction. Reject ZIP64, symlinks, encryption,
   // duplicate paths, and declared expansion beyond our memory/disk budget.
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -73,14 +74,17 @@ export function safeArchive(bytes: Uint8Array): Record<string, Uint8Array> {
     if (paths.has(key)) throw new Error('Duplicate archive path.');
     paths.add(key);
     total += size;
-    if (size > 30 * 1024 * 1024 || total > 120 * 1024 * 1024)
+    if (size > archiveLimits.fileBytes || total > archiveLimits.expandedBytes)
       throw new Error('Archive expansion exceeds prototype limits.');
     pos += 46 + n + view.getUint16(pos + 30, true) + view.getUint16(pos + 32, true);
   }
   let actual = 0;
   const files = unzipSync(bytes, {
     filter(file) {
-      if (file.originalSize > 30 * 1024 * 1024 || (actual += file.originalSize) > 120 * 1024 * 1024)
+      if (
+        file.originalSize > archiveLimits.fileBytes ||
+        (actual += file.originalSize) > archiveLimits.expandedBytes
+      )
         throw new Error('Archive expansion exceeds prototype limits.');
       if (!paths.has(file.name.replace(/\/$/, '').toLowerCase()))
         throw new Error('Archive directory mismatch.');
@@ -93,7 +97,7 @@ export function safeArchive(bytes: Uint8Array): Record<string, Uint8Array> {
   for (const [name, data] of Object.entries(files)) {
     if (/\.(exe|dll|so|dylib|bat|cmd|ps1|sh|app)$/i.test(name))
       throw new Error('Executable payloads are not allowed in the prototype.');
-    if (data.length > 30 * 1024 * 1024) throw new Error('Extracted file too large.');
+    if (data.length > archiveLimits.fileBytes) throw new Error('Extracted file too large.');
   }
   return files;
 }

@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import {
   Gamepad2,
   Grid2X2,
+  List,
+  ChevronLeft,
+  ChevronRight,
   Layers,
   Search,
   Settings,
@@ -33,12 +36,33 @@ import {
   type AppState,
   type Installation,
   type Installed,
+  type AddonSearchResponse,
 } from './model';
 import { compatibleAsset } from './compatibility';
 import './style.css';
 type Page = 'discover' | 'installed' | 'activity' | 'settings';
+type View = 'rows' | 'grid';
+type SearchState = { term: string; page: number } & (
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'done'; result: AddonSearchResponse }
+);
+const viewKey = 'thumbforge.addon-view.v1';
+function savedView(): View {
+  try {
+    return localStorage.getItem(viewKey) === 'grid' ? 'grid' : 'rows';
+  } catch {
+    return 'rows';
+  }
+}
 const pages: Page[] = ['discover', 'installed', 'activity', 'settings'];
-const empty: AppState = { installed: [], autoUpdate: false, activity: [], targets: {} };
+const empty: AppState = {
+  installed: [],
+  autoUpdate: false,
+  activity: [],
+  targets: {},
+  downloads: [],
+};
 const canFetchRelease = (c: CatalogEntry, curseforgeConnected: boolean) =>
   c.provider !== 'curseforge' || curseforgeConnected;
 const canUpdate = (i: Installed) => !i.pinned && i.health?.status !== 'modified';
@@ -58,6 +82,9 @@ function App() {
     [busy, setBusy] = useState(''),
     [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null),
     [query, setQuery] = useState(''),
+    [search, setSearch] = useState<SearchState | null>(null),
+    [view, setView] = useState<View>(savedView),
+    [pendingReleases, setPendingReleases] = useState<Set<string>>(new Set()),
     [category, setCategory] = useState('All addons'),
     [details, setDetails] = useState<CatalogEntry | null>(null),
     [scanOpen, setScanOpen] = useState(false),
@@ -77,6 +104,8 @@ function App() {
     [sort, setSort] = useState('recommended'),
     [libraryFilter, setLibraryFilter] = useState('all');
   const busyRef = useRef(false),
+    searchSequence = useRef(0),
+    releaseRequests = useRef(new Map<string, Promise<Release>>()),
     autoRef = useRef(false),
     curseforgeConnectedRef = useRef(false),
     stateRef = useRef(state),
@@ -96,8 +125,56 @@ function App() {
     : `${currentVariant.label} sandbox`;
   const modal = !!details || scanOpen || versionMenu || !!confirm || !!keyboard;
   const focusBefore = useRef<HTMLElement | null>(null);
-  function resetFilters() {
+  function clearSearch() {
+    searchSequence.current++;
+    setSearch(null);
     setQuery('');
+    if (search && !catalog.some((c) => !c.discovered && c.category === category)) {
+      setCategory('All addons');
+    }
+  }
+  function editQuery(value: string) {
+    if (value || !search) setQuery(value);
+    else clearSearch();
+  }
+  async function searchGithub(value: string, nextPage = 1) {
+    const term = value.trim();
+    if (!term) return clearSearch();
+    if (page !== 'discover' || source === 'curseforge' || !ready) return;
+    const sequence = ++searchSequence.current;
+    setSearch({ term, page: nextPage, status: 'loading' });
+    try {
+      const result = await api<AddonSearchResponse>(
+        `search?q=${encodeURIComponent(term)}&page=${nextPage}`,
+      );
+      if (sequence !== searchSequence.current) return;
+      setCatalog((current) => {
+        const known = new Map(current.map((entry) => [entry.id, entry]));
+        for (const entry of result.items) {
+          if (!known.has(entry.id) || known.get(entry.id)?.discovered) known.set(entry.id, entry);
+        }
+        return [...known.values()];
+      });
+      setSearch({ term, page: result.page, status: 'done', result });
+    } catch (e) {
+      if (sequence === searchSequence.current) {
+        setSearch({ term, page: nextPage, status: 'error', message: (e as Error).message });
+      }
+    }
+  }
+  function chooseView(next: View) {
+    setView(next);
+    try {
+      localStorage.setItem(viewKey, next);
+    } catch {}
+  }
+  function changeSearchPage(nextPage: number) {
+    if (search?.status !== 'done') return;
+    document.querySelector<HTMLButtonElement>('.view-toggle [aria-pressed="true"]')?.focus();
+    void searchGithub(search.term, nextPage);
+  }
+  function resetFilters() {
+    clearSearch();
     setCategory('All addons');
     setSource('all');
     setLibraryFilter('all');
@@ -128,20 +205,38 @@ function App() {
     );
     return () => clearTimeout(t);
   }, [keyboard]);
-  async function fetchRelease(c: CatalogEntry, refresh = false) {
-    try {
-      const r = await api<Release>(`release/${c.id}${refresh ? '?refresh=1' : ''}`);
-      setReleases((v) => ({ ...v, [c.id]: r }));
-      setReleaseErrors((v) => {
-        const n = { ...v };
-        delete n[c.id];
-        return n;
+  function fetchRelease(c: CatalogEntry, refresh = false) {
+    const pending = releaseRequests.current.get(c.id);
+    if (pending) return pending;
+    const request = api<Release>(
+      `release/${encodeURIComponent(c.id)}${refresh ? '?refresh=1' : ''}`,
+    )
+      .then((r) => {
+        setReleases((v) => ({ ...v, [c.id]: r }));
+        setReleaseErrors((v) => {
+          const n = { ...v };
+          delete n[c.id];
+          return n;
+        });
+        return r;
+      })
+      .catch((e) => {
+        const message = (e as Error).message;
+        setReleaseErrors((v) => ({ ...v, [c.id]: message }));
+        throw e;
+      })
+      .finally(() => {
+        releaseRequests.current.delete(c.id);
+        setPendingReleases(new Set(releaseRequests.current.keys()));
       });
-      return r;
-    } catch (e) {
-      const message = (e as Error).message;
-      setReleaseErrors((v) => ({ ...v, [c.id]: message }));
-      throw e;
+    releaseRequests.current.set(c.id, request);
+    setPendingReleases(new Set(releaseRequests.current.keys()));
+    return request;
+  }
+  function openDetails(c: CatalogEntry) {
+    setDetails(c);
+    if (canFetchRelease(c, curseforgeConnected) && !releases[c.id] && !releaseErrors[c.id]) {
+      void fetchRelease(c).catch(() => {});
     }
   }
   useEffect(() => {
@@ -164,7 +259,10 @@ function App() {
         setReady(true);
         await Promise.allSettled([
           ...c.catalog
-            .filter((entry) => canFetchRelease(entry, providers.curseforge.configured))
+            .filter(
+              (entry) =>
+                !entry.discovered && canFetchRelease(entry, providers.curseforge.configured),
+            )
             .map((entry) => fetchRelease(entry)),
           api<{ installations: Installation[]; warnings: string[] }>('installations').then(
             (found) => {
@@ -299,20 +397,29 @@ function App() {
       const asset = compatibleAsset(r, variant, selectedInterface);
       return !!asset && (r.id !== i.releaseId || asset.name !== i.assetName);
     });
-  const searchTerm = query.trim().toLowerCase();
+  const githubSearchEnabled = page === 'discover' && source !== 'curseforge';
+  const searchTerm = githubSearchEnabled ? '' : query.trim().toLowerCase();
   const filtersActive =
     !!searchTerm || category !== 'All addons' || source !== 'all' || libraryFilter !== 'all';
-  const displayed = catalog
+  const listEntries =
+    page === 'installed'
+      ? catalog.filter((c) => installed.some((i) => i.projectId === c.id))
+      : search
+        ? search.status === 'done'
+          ? search.result.items.map((c) => catalog.find((entry) => entry.id === c.id) || c)
+          : []
+        : catalog.filter((c) => !c.discovered);
+  const displayed = listEntries
     .filter(
       (c) =>
-        (page !== 'installed' || installed.some((i) => i.projectId === c.id)) &&
         (source === 'all' || c.provider === source) &&
-        (page !== 'installed' ||
-          libraryFilter === 'all' ||
+        (libraryFilter === 'all' ||
           (libraryFilter === 'pinned' && installed.some((i) => i.projectId === c.id && i.pinned)) ||
           (libraryFilter === 'updates' && updates.some((i) => i.projectId === c.id))) &&
         (category === 'All addons' || c.category === category) &&
-        `${c.name} ${c.description} ${c.author} ${c.category}`.toLowerCase().includes(searchTerm),
+        `${c.name} ${c.description} ${c.author} ${c.category} ${c.provider}`
+          .toLowerCase()
+          .includes(searchTerm),
     )
     .sort((a, b) =>
       sort === 'az'
@@ -320,8 +427,15 @@ function App() {
         : sort === 'updated'
           ? (Date.parse(releases[b.id]?.publishedAt || '') || 0) -
             (Date.parse(releases[a.id]?.publishedAt || '') || 0)
-          : Number(!!b.featured) - Number(!!a.featured),
+          : search
+            ? 0
+            : Number(!!b.featured) - Number(!!a.featured),
     );
+  const refreshable = listEntries.filter(
+    (c) =>
+      canFetchRelease(c, curseforgeConnected) &&
+      (!search || !!releases[c.id] || !!releaseErrors[c.id]),
+  );
   async function doScan() {
     await run('Scanning folders · read only', async () => {
       const result = await api<{ installations: Installation[]; warnings: string[] }>('scan', {
@@ -340,120 +454,137 @@ function App() {
   const detailSourceAvailable = details ? canFetchRelease(details, curseforgeConnected) : false;
   const detailRelease = details && detailSourceAvailable ? releases[details.id] : undefined;
   const detailAsset = detailRelease && compatibleAsset(detailRelease, variant, selectedInterface);
-  function renderCard(c: CatalogEntry) {
+  function renderAddon(c: CatalogEntry) {
     const sourceAvailable = canFetchRelease(c, curseforgeConnected),
       r = sourceAvailable ? releases[c.id] : undefined,
       asset = r && compatibleAsset(r, variant, selectedInterface),
       i = installed.find((i) => i.projectId === c.id),
       error = sourceAvailable ? releaseErrors[c.id] : undefined,
-      needsUpdate = i && updates.includes(i);
+      pending = pendingReleases.has(c.id),
+      needsUpdate = !!i && updates.includes(i);
+    const status =
+      i?.health?.status === 'modified'
+        ? 'Local changes'
+        : i?.pinned
+          ? 'Pinned'
+          : !sourceAvailable
+            ? 'Needs API key'
+            : pending
+              ? 'Checking…'
+              : error
+                ? 'Release unavailable'
+                : needsUpdate
+                  ? 'Update available'
+                  : asset
+                    ? 'Compatible'
+                    : r
+                      ? 'No compatible release'
+                      : 'Unchecked';
+    const statusIcon = i?.pinned ? (
+      <Pin size={13} />
+    ) : pending ? (
+      <LoaderCircle className="spin" size={13} />
+    ) : asset && !error && i?.health?.status !== 'modified' ? (
+      <Check size={14} />
+    ) : null;
     return (
-      <article className={`addon-card ${c.featured ? 'featured-card' : ''}`} key={c.id}>
-        {c.featured && (
-          <span className="featured-label">
-            <Gamepad2 size={14} /> HANDHELD ESSENTIAL
-          </span>
-        )}
-        <div className="card-heading">
+      <article className="addon-entry" key={c.id}>
+        <div className="entry-identity">
           <div className="addon-logo" style={{ '--addon': c.color } as React.CSSProperties}>
             {c.monogram}
           </div>
-          <div className="source">
-            <span className="source-dot" />
-            {c.provider === 'curseforge' ? 'CurseForge' : 'GitHub'}
+          <div className="entry-info">
+            <button
+              data-nav
+              className="card-title"
+              title={c.name}
+              aria-label={`Details for ${c.name}`}
+              onClick={() => openDetails(c)}
+            >
+              {c.name}
+            </button>
+            <span className="entry-author" title={c.author}>
+              by {c.author}
+            </span>
+            <p className="entry-description" title={c.description}>
+              {c.description}
+            </p>
           </div>
         </div>
-        <button data-nav className="card-title" onClick={() => setDetails(c)}>
-          {c.name}
-        </button>
-        <p className="author">
-          by {c.author}
-          {i && <span className="installed-version"> · Installed {displayTag(c, i.tag)}</span>}
-        </p>
-        <p className="description">{c.description}</p>
-        <div className="card-meta">
-          <span>{c.category}</span>
-          <span>
-            {r
-              ? displayTag(c, r.tag)
-              : !sourceAvailable
-                ? 'Needs API key'
-                : error
-                  ? 'Unavailable'
-                  : 'Checking release…'}
-          </span>
+        <div className="entry-source">
+          <span>{c.provider === 'curseforge' ? 'CurseForge' : 'GitHub'}</span>
+          <small>{c.category}</small>
         </div>
-        <div className="card-bottom">
-          <span className={`compatibility ${asset ? 'supported' : ''}`}>
-            {i?.health?.status === 'modified' ? (
-              <>
-                <AlertCircle size={14} />
-                Local changes detected
-              </>
-            ) : i?.pinned ? (
-              <>
-                <Pin size={14} /> Pinned
-              </>
-            ) : asset ? (
-              <>
-                <Check size={15} /> Compatible release
-              </>
-            ) : r ? (
-              <>
-                <AlertCircle size={14} /> Not declared for this version
-              </>
-            ) : !sourceAvailable ? (
-              'CurseForge disconnected'
-            ) : error ? (
-              'Could not fetch release'
-            ) : (
-              'Loading publisher metadata'
-            )}
-          </span>
+        <div
+          className="entry-version installed-version"
+          aria-label={`Installed version: ${i?.tag || 'not installed'}`}
+        >
+          <small>Installed</small>
+          <span title={i?.tag}>{i ? displayTag(c, i.tag) : '—'}</span>
+        </div>
+        <div
+          className="entry-version latest-version"
+          aria-label={`Latest version: ${r?.tag || 'unknown'}`}
+        >
+          <small>Latest</small>
+          <span title={r?.tag}>{r ? displayTag(c, r.tag) : '—'}</span>
+        </div>
+        <span
+          className={`entry-status ${asset && !error && i?.health?.status !== 'modified' ? 'supported' : ''}`}
+          title={
+            i?.health?.message ||
+            error ||
+            (r && !asset
+              ? `No release declares compatibility with ${currentVariant.label}.`
+              : undefined)
+          }
+        >
+          {statusIcon}
+          {status}
+        </span>
+        <div className="entry-action">
           {!sourceAvailable ? (
             <button data-nav className="small-button" onClick={() => navigate('settings')}>
               Connect
             </button>
-          ) : error ? (
+          ) : error || !r ? (
+            <button
+              data-nav
+              className="small-button"
+              disabled={!!busy || pending}
+              onClick={() => void fetchRelease(c).catch(() => {})}
+            >
+              {pending ? 'Checking…' : error ? 'Retry' : 'Check release'}
+            </button>
+          ) : i && !needsUpdate ? (
             <button
               data-nav
               className="small-button"
               disabled={!!busy}
-              onClick={() => void fetchRelease(c).catch(() => {})}
+              onClick={() => openDetails(c)}
             >
-              Retry
+              Manage
             </button>
-          ) : (
+          ) : asset ? (
             <button
               data-nav
-              className={`small-button ${(!i || needsUpdate) && asset ? 'install' : ''}`}
-              disabled={!!busy || !asset || (!!i && !needsUpdate)}
+              className="small-button install"
+              disabled={!!busy}
               onClick={() => void action(c, 'install')}
             >
               {busy.includes(c.name) ? (
-                <LoaderCircle className="spin" size={16} />
-              ) : i && !needsUpdate ? (
-                <Check size={16} />
+                <LoaderCircle size={15} className="spin" />
               ) : (
-                <Download size={16} />
-              )}{' '}
-              {i ? (needsUpdate ? 'Update' : 'Installed') : targetPath ? 'Install' : 'Try install'}
+                <Download size={15} />
+              )}
+              {needsUpdate ? 'Update' : targetPath ? 'Install' : 'Try install'}
+            </button>
+          ) : (
+            <button data-nav className="small-button" onClick={() => openDetails(c)}>
+              Details
             </button>
           )}
         </div>
-        {error && <p className="inline-error">{error}</p>}
-        {i?.health?.message && <p className="inline-error">{i.health.message}</p>}
-        {i && (
-          <div className="installed-tools">
-            <button data-nav onClick={() => void action(c, 'pin', !i.pinned)}>
-              <Pin size={14} />
-              {i.pinned ? 'Unpin' : 'Pin version'}
-            </button>
-            <button data-nav disabled={!!busy} onClick={() => setDetails(c)}>
-              Manage
-            </button>
-          </div>
-        )}
       </article>
     );
   }
@@ -554,7 +685,7 @@ function App() {
               </h1>
               <p>
                 {page === 'discover'
-                  ? 'Browse a curated collection of addons for your version of WoW.'
+                  ? 'Search GitHub by addon name, repository, or project URL.'
                   : page === 'installed'
                     ? `Manage addons for ${location}.`
                     : page === 'activity'
@@ -616,47 +747,89 @@ function App() {
           {(page === 'discover' || page === 'installed') && (
             <>
               <div className="library-toolbar">
-                <div className="search-box">
-                  <Search size={18} />
-                  <input
-                    data-nav
-                    id="addon-search"
-                    aria-label={
-                      page === 'installed' ? 'Search installed addons' : 'Search curated addons'
-                    }
-                    placeholder="Search addons, authors, or categories"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                  />
-                  <button
-                    data-nav
-                    aria-label="Open search keyboard"
-                    onClick={() => setKeyboard('search')}
-                  >
-                    <Keyboard size={18} />
-                  </button>
-                </div>
+                <form
+                  className="search-form"
+                  role="search"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (githubSearchEnabled) void searchGithub(query);
+                  }}
+                >
+                  <div className="search-box">
+                    <Search size={18} />
+                    <input
+                      data-nav
+                      id="addon-search"
+                      aria-label={
+                        githubSearchEnabled
+                          ? 'Search GitHub addons'
+                          : page === 'installed'
+                            ? 'Search installed addons'
+                            : 'Filter known CurseForge addons'
+                      }
+                      placeholder={
+                        githubSearchEnabled
+                          ? 'Search GitHub for WoW addons'
+                          : page === 'installed'
+                            ? 'Filter installed addons'
+                            : 'Filter known CurseForge addons'
+                      }
+                      value={query}
+                      minLength={githubSearchEnabled ? 2 : undefined}
+                      maxLength={githubSearchEnabled ? 120 : undefined}
+                      onChange={(e) => editQuery(e.target.value)}
+                    />
+                    {(query || search) && (
+                      <button
+                        data-nav
+                        type="button"
+                        aria-label="Clear search"
+                        onClick={() => {
+                          clearSearch();
+                          document.getElementById('addon-search')?.focus();
+                        }}
+                      >
+                        <X size={16} />
+                      </button>
+                    )}
+                    <button
+                      data-nav
+                      type="button"
+                      aria-label="Open search keyboard"
+                      onClick={() => setKeyboard('search')}
+                    >
+                      <Keyboard size={18} />
+                    </button>
+                  </div>
+                  {githubSearchEnabled && (
+                    <button
+                      data-nav
+                      className="primary search-submit"
+                      type="submit"
+                      disabled={
+                        !ready ||
+                        !query.trim() ||
+                        (search?.status === 'loading' && search.term === query.trim())
+                      }
+                    >
+                      Search
+                    </button>
+                  )}
+                </form>
                 <button
                   data-nav
                   className="secondary"
-                  disabled={!ready || !!busy}
+                  disabled={!ready || !!busy || !refreshable.length}
                   onClick={() =>
                     void run('Refreshing releases', async () => {
-                      const available = catalog.filter((c) =>
-                        canFetchRelease(c, curseforgeConnected),
-                      );
                       const result = await Promise.allSettled(
-                        available.map((c) => fetchRelease(c, true)),
+                        refreshable.map((c) => fetchRelease(c, true)),
                       );
                       const failed = result.filter((r) => r.status === 'rejected').length;
-                      const summary = failed
-                        ? `${result.length - failed} releases refreshed. ${failed} unavailable. See the addon cards for details.`
-                        : 'Release information refreshed.';
                       setNotice({
-                        text:
-                          available.length < catalog.length
-                            ? `${summary} Connect CurseForge in Settings to refresh its addons.`
-                            : summary,
+                        text: failed
+                          ? `${result.length - failed} releases refreshed. ${failed} unavailable. Open an addon's details to see the error.`
+                          : 'Release information refreshed.',
                         error: failed > 0,
                       });
                     })
@@ -676,92 +849,198 @@ function App() {
                 >
                   Sort:{' '}
                   {sort === 'recommended'
-                    ? 'Recommended'
+                    ? search
+                      ? 'Relevance'
+                      : 'Recommended'
                     : sort === 'az'
                       ? 'Name'
                       : 'Recently released'}
                 </button>
-                <span className="result-count">
-                  {displayed.length} {displayed.length === 1 ? 'addon' : 'addons'}
-                </span>
               </div>
-              <div className="category-list" role="group" aria-label="Filter by category">
-                {['All addons', 'Controller', 'Encounters', 'Interface', 'Utilities'].map((cat) => (
-                  <button
-                    data-nav
-                    aria-pressed={category === cat}
-                    key={cat}
-                    onClick={() => setCategory(cat)}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
-              <div className="source-filters">
-                <div
-                  className="source-filter-group"
-                  role="group"
-                  aria-label="Filter by addon source"
-                >
+              <div className="browse-filters">
+                <div className="category-list" role="group" aria-label="Filter by category">
                   {[
-                    { id: 'all', label: 'All sources' },
-                    { id: 'curseforge', label: 'CurseForge' },
-                    { id: 'github', label: 'GitHub' },
-                  ].map((s) => (
+                    ...new Set([
+                      'All addons',
+                      'Controller',
+                      'Encounters',
+                      'Interface',
+                      'Utilities',
+                      ...listEntries.map((c) => c.category),
+                      category,
+                    ]),
+                  ].map((cat) => (
                     <button
                       data-nav
-                      key={s.id}
-                      aria-pressed={source === s.id}
-                      onClick={() => setSource(s.id)}
+                      aria-pressed={category === cat}
+                      key={cat}
+                      onClick={() => setCategory(cat)}
                     >
-                      {s.label}
+                      {cat}
                     </button>
                   ))}
                 </div>
-                {page === 'installed' && (
+                <div className="source-filters">
                   <div
-                    className="library-filters"
+                    className="source-filter-group"
                     role="group"
-                    aria-label="Filter by install status"
+                    aria-label="Filter by addon source"
                   >
                     {[
-                      { id: 'all', label: 'All installed' },
-                      { id: 'updates', label: `Updates (${updates.length})` },
-                      { id: 'pinned', label: 'Pinned' },
-                    ].map((f) => (
+                      { id: 'all', label: 'All sources' },
+                      { id: 'curseforge', label: 'CurseForge' },
+                      { id: 'github', label: 'GitHub' },
+                    ].map((s) => (
                       <button
                         data-nav
-                        key={f.id}
-                        aria-pressed={libraryFilter === f.id}
-                        onClick={() => setLibraryFilter(f.id)}
+                        key={s.id}
+                        aria-pressed={source === s.id}
+                        onClick={() => {
+                          if (s.id === 'curseforge' && search) {
+                            searchSequence.current++;
+                            setSearch(null);
+                          }
+                          setSource(s.id);
+                        }}
                       >
-                        {f.label}
+                        {s.label}
                       </button>
                     ))}
                   </div>
-                )}
+                  {page === 'installed' && (
+                    <div
+                      className="library-filters"
+                      role="group"
+                      aria-label="Filter by install status"
+                    >
+                      {[
+                        { id: 'all', label: 'All installed' },
+                        { id: 'updates', label: `Updates (${updates.length})` },
+                        { id: 'pinned', label: 'Pinned' },
+                      ].map((f) => (
+                        <button
+                          data-nav
+                          key={f.id}
+                          aria-pressed={libraryFilter === f.id}
+                          onClick={() => setLibraryFilter(f.id)}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-              <div className="section-title">
-                <h2>
-                  {page === 'discover'
-                    ? 'The starter collection'
-                    : targetPath
-                      ? 'Installed addons'
-                      : 'Sandbox addons'}
-                </h2>
-                <span>{currentVariant.label} · Curated sources</span>
+              {page === 'discover' && source === 'curseforge' && (
+                <p className="provider-note">
+                  Showing known CurseForge projects. Live search uses GitHub while CurseForge
+                  catalog access is pending.
+                </p>
+              )}
+              <div className="section-title results-heading">
+                <div>
+                  <h2 id="addon-results">
+                    {page === 'discover'
+                      ? search
+                        ? `Results for “${search.term}”`
+                        : 'The starter collection'
+                      : targetPath
+                        ? 'Installed addons'
+                        : 'Sandbox addons'}
+                  </h2>
+                  <p className="results-summary" role="status">
+                    {search?.status === 'done'
+                      ? `${displayed.length} shown from page ${search.page} · ${search.result.total.toLocaleString()} GitHub matches${search.result.incomplete ? ' · Partial results' : ''}`
+                      : search
+                        ? 'GitHub repository search'
+                        : `${displayed.length} addon${displayed.length === 1 ? '' : 's'} · ${currentVariant.label}`}
+                  </p>
+                </div>
+                <div className="view-toggle" role="group" aria-label="Addon layout">
+                  {(
+                    [
+                      { id: 'rows', label: 'Rows', Icon: List },
+                      { id: 'grid', label: 'Grid', Icon: Grid2X2 },
+                    ] as const
+                  ).map(({ id, label, Icon }) => (
+                    <button
+                      data-nav
+                      key={id}
+                      aria-pressed={view === id}
+                      onClick={() => chooseView(id)}
+                    >
+                      <Icon size={15} />
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
               {!ready && !connectionError ? (
-                <div className="empty">
+                <div className="empty" role="status">
                   <LoaderCircle className="spin" />
                   Connecting to the workshop…
                 </div>
+              ) : search?.status === 'loading' ? (
+                <div className="empty" role="status">
+                  <LoaderCircle className="spin" />
+                  Searching GitHub for “{search.term}”…
+                </div>
+              ) : search?.status === 'error' ? (
+                <div className="empty" role="alert">
+                  <AlertCircle size={26} />
+                  <h3>GitHub search unavailable</h3>
+                  <p>{search.message}</p>
+                  <button
+                    data-nav
+                    className="secondary"
+                    onClick={() => void searchGithub(search.term, search.page)}
+                  >
+                    Retry search
+                  </button>
+                </div>
               ) : displayed.length ? (
-                <div className="addon-grid">{displayed.map(renderCard)}</div>
+                <div className={view === 'rows' ? 'addon-rows' : 'addon-grid'}>
+                  {view === 'rows' && (
+                    <div className="row-labels" aria-hidden="true">
+                      <span>Addon</span>
+                      <span>Source</span>
+                      <span>Installed</span>
+                      <span>Latest</span>
+                      <span>Status</span>
+                      <span>Action</span>
+                    </div>
+                  )}
+                  {displayed.map(renderAddon)}
+                </div>
               ) : (
                 <div className="empty">
                   <Package size={34} />
-                  {filtersActive ? (
+                  {search?.status === 'done' ? (
+                    <>
+                      <h3>
+                        {search.result.items.length
+                          ? 'No matches on this page with these filters'
+                          : 'No matching repositories on this page'}
+                      </h3>
+                      <p>
+                        {search.result.items.length
+                          ? 'Try another category or source.'
+                          : 'Try another addon name or a broader search term.'}
+                      </p>
+                      {search.result.items.length > 0 && (
+                        <button
+                          data-nav
+                          className="secondary"
+                          onClick={() => {
+                            setCategory('All addons');
+                            setSource('all');
+                          }}
+                        >
+                          Clear filters
+                        </button>
+                      )}
+                    </>
+                  ) : filtersActive ? (
                     <>
                       <h3>No matching addons</h3>
                       <p>
@@ -795,10 +1074,36 @@ function App() {
                   )}
                 </div>
               )}
+              {search?.status === 'done' && (search.page > 1 || search.result.hasMore) && (
+                <nav className="pagination" aria-label="Search result pages">
+                  <button
+                    data-nav
+                    className="secondary"
+                    disabled={search.page === 1}
+                    onClick={() => changeSearchPage(search.page - 1)}
+                  >
+                    <ChevronLeft size={16} />
+                    Previous
+                  </button>
+                  <span>Page {search.page}</span>
+                  <button
+                    data-nav
+                    className="secondary"
+                    disabled={!search.result.hasMore}
+                    onClick={() => changeSearchPage(search.page + 1)}
+                  >
+                    Next
+                    <ChevronRight size={16} />
+                  </button>
+                </nav>
+              )}
               {page === 'discover' && (
                 <p className="collection-note">
-                  Compatibility comes from the publisher’s release metadata. Missing support stays
-                  unavailable. This collection does not represent the full WoW addon catalog.
+                  {search
+                    ? 'GitHub repositories may lack a packaged release or compatibility data. '
+                    : ''}
+                  Installation requires a publisher-packaged release that declares support for{' '}
+                  {currentVariant.label}.
                 </p>
               )}
               {page === 'installed' && (
@@ -916,6 +1221,44 @@ function App() {
               )}
             </div>
           )}
+          {page === 'activity' && (
+            <section className="download-history">
+              <h2>Downloaded packages</h2>
+              <p className="muted">
+                Validated downloads retained in history. Check My addons for what is installed in
+                each game version.
+              </p>
+              {state.downloads?.length ? (
+                <div className="downloads-list">
+                  {state.downloads.map((item) => (
+                    <article key={item.id}>
+                      <div>
+                        <strong>
+                          {catalog.find((c) => c.id === item.projectId)?.name || item.projectId}
+                        </strong>
+                        <span>
+                          {item.version} · {item.provider === 'github' ? 'GitHub' : 'CurseForge'} ·{' '}
+                          {variants.find((v) => v.id === item.variant)?.label || item.variant}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="download-filename">{item.fileName}</span>
+                        <small>
+                          {(item.bytes / 1024 / 1024).toFixed(1)} MB ·{' '}
+                          {new Date(item.downloadedAt).toLocaleString()}
+                        </small>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <p className="muted">
+                  Future downloads appear here with their source, version, file identity, and
+                  checksum. Existing installed addons remain tracked in My addons.
+                </p>
+              )}
+            </section>
+          )}
           {page === 'settings' && (
             <div className="settings-stack">
               <section className="settings-panel">
@@ -956,7 +1299,7 @@ function App() {
                   <div>
                     <strong>GitHub Releases</strong>
                     <p>
-                      Curated projects, author-packaged ZIPs, publisher compatibility metadata.
+                      Search WoW addon repositories and check their publisher-packaged releases.
                       Metadata is cached for 15 minutes to limit requests.
                     </p>
                   </div>
@@ -1168,7 +1511,7 @@ function App() {
                     className="secondary"
                     onClick={() =>
                       keyboard === 'search'
-                        ? setQuery((v) => v.slice(0, -1))
+                        ? editQuery(query.slice(0, -1))
                         : setScanPath((v) => v.slice(0, -1))
                     }
                   >
@@ -1186,12 +1529,19 @@ function App() {
                   <button
                     data-nav
                     className="secondary"
-                    onClick={() => (keyboard === 'search' ? setQuery('') : setScanPath(''))}
+                    onClick={() => (keyboard === 'search' ? clearSearch() : setScanPath(''))}
                   >
                     Clear
                   </button>
-                  <button data-nav className="primary" onClick={() => setKeyboard(null)}>
-                    Done
+                  <button
+                    data-nav
+                    className="primary"
+                    onClick={() => {
+                      if (keyboard === 'search' && githubSearchEnabled) void searchGithub(query);
+                      setKeyboard(null);
+                    }}
+                  >
+                    {keyboard === 'search' && githubSearchEnabled ? 'Search' : 'Done'}
                   </button>
                 </div>
                 <p className="muted">Shift changes letter case. A physical keyboard also works.</p>
@@ -1379,7 +1729,11 @@ function App() {
                     <span>
                       Latest upstream release
                       <strong>
-                        {detailRelease ? displayTag(details, detailRelease.tag) : 'Unavailable'}
+                        {detailRelease
+                          ? displayTag(details, detailRelease.tag)
+                          : pendingReleases.has(details.id)
+                            ? 'Checking…'
+                            : 'Unavailable'}
                       </strong>
                     </span>
                     <span>
@@ -1389,6 +1743,18 @@ function App() {
                       </strong>
                     </span>
                   </div>
+                  {detailSourceAvailable && detailRelease && !detailAsset && (
+                    <p className="muted">
+                      The publisher has no packaged release declaring support for{' '}
+                      {currentVariant.label}
+                      {selectedInterface ? ` (interface ${selectedInterface})` : ''}.
+                    </p>
+                  )}
+                  {detailSourceAvailable && releaseErrors[details.id] && (
+                    <p className="inline-error" role="alert">
+                      {releaseErrors[details.id]}
+                    </p>
+                  )}
                   <div className="dialog-actions">
                     <a
                       data-nav
@@ -1400,7 +1766,16 @@ function App() {
                       <ExternalLink size={16} />
                       Author’s project
                     </a>
-                    {detailSourceAvailable ? (
+                    {detailSourceAvailable && releaseErrors[details.id] ? (
+                      <button
+                        data-nav
+                        className="secondary"
+                        disabled={pendingReleases.has(details.id)}
+                        onClick={() => void fetchRelease(details).catch(() => {})}
+                      >
+                        Retry release check
+                      </button>
+                    ) : detailSourceAvailable ? (
                       <button
                         data-nav
                         className="primary"
@@ -1519,9 +1894,11 @@ function App() {
                   <h3 className="changelog-heading">Release notes</h3>
                   <pre className="changelog">
                     {detailSourceAvailable
-                      ? detailRelease?.body ||
-                        releaseErrors[details.id] ||
-                        'Loading release details…'
+                      ? detailRelease
+                        ? detailRelease.body || 'The publisher did not provide release notes.'
+                        : pendingReleases.has(details.id)
+                          ? 'Loading release details…'
+                          : 'Release notes unavailable.'
                       : 'Connect CurseForge in Settings to load release notes.'}
                   </pre>
                 </>

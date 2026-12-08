@@ -79,6 +79,56 @@ test('sandbox install, pin, update, rollback and interrupted replacement recover
     githubProvider.latestRelease = oldLatest;
   }
 });
+test('managed installs choose the exact build asset when a release has multiple files for one flavor', async () => {
+  const game = path.join(temp, 'multiple-assets', '_forever_');
+  await fs.mkdir(game, { recursive: true });
+  await fs.writeFile(
+    path.join(game, '..', '.build.info'),
+    'Active!DEC:1|Version!STRING:0|Product!STRING:0\n1|1.60.1.71309|wowf\n',
+  );
+  await library.configureTarget('forever', game);
+  const previous = githubProvider.latestRelease,
+    oldFetch = globalThis.fetch;
+  githubProvider.latestRelease = async () => ({
+    id: 'multi',
+    tag: 'multi',
+    url: '',
+    body: '',
+    publishedAt: '',
+    assets: [
+      {
+        name: 'Old.zip',
+        size: 1,
+        browser_download_url: 'https://github.com/example/addon/releases/download/v1/old.zip',
+      },
+      {
+        name: 'Current.zip',
+        size: 1,
+        browser_download_url: 'https://github.com/example/addon/releases/download/v1/current.zip',
+      },
+    ],
+    metadata: [
+      { filename: 'Old.zip', metadata: [{ flavor: 'forever', interface: 16000 }] },
+      { filename: 'Current.zip', metadata: [{ flavor: 'forever', interface: 16001 }] },
+    ],
+  });
+  globalThis.fetch = (async (input) => {
+    assert.ok(String(input).endsWith('/current.zip'));
+    return new Response(zipSync({ 'Addon/Addon.toc': strToU8('## Interface:16001') }));
+  }) as typeof fetch;
+  try {
+    await library.install('bigwigs', 'forever');
+    assert.equal(
+      (await library.state()).installed.find((i) => i.projectId === 'bigwigs')?.assetName,
+      'Current.zip',
+    );
+    await library.remove('bigwigs', 'forever');
+  } finally {
+    await library.configureTarget('forever', null);
+    githubProvider.latestRelease = previous;
+    globalThis.fetch = oldFetch;
+  }
+});
 test('wrong variant is refused before a download or sandbox write', async () => {
   const old = githubProvider.latestRelease;
   githubProvider.latestRelease = async () => ({

@@ -1,11 +1,13 @@
+import { archiveLimits } from '../src/model.ts';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Installed, Variant, Release } from '../src/model.ts';
 import { catalog } from './catalog.ts';
-import { latestRelease, downloadAsset } from './providers.ts';
+import { latestCatalogRelease, downloadAsset } from './providers.ts';
 import { safeArchive, compatibleAsset } from './core.ts';
 import { assertGameStopped, gameBuild } from './game.ts';
+import { recordDownload } from './download-history.ts';
 export const managedDataRoot = path.resolve(process.env.THUMBFORGE_DATA_DIR || '.thumbforge');
 export const targets: Partial<Record<Variant, string>> = {};
 const names: Record<Variant, string> = {
@@ -103,7 +105,7 @@ async function hashTree(root: string): Promise<string> {
       for (const entry of (await fs.readdir(p)).sort())
         await walk(path.join(p, entry), rel + '/' + entry);
     } else {
-      if (stat.size > 30 * 1024 * 1024)
+      if (stat.size > archiveLimits.fileBytes)
         throw new Error('Addon files have changed beyond the supported size limit.');
       hash.update('file:' + rel + '\0');
       hash.update(await fs.readFile(p));
@@ -301,9 +303,9 @@ export async function installManaged(id: string, v: Variant) {
   const current = await readManifest(store(v, id));
   if (current?.pinned) throw new Error('Unpin this addon before updating.');
   if (current) await verifyOwned(await addonDirectory(v, false), current);
-  const release = await latestRelease(c.provider, c.repo),
-    asset = compatibleAsset(release, v),
-    build = await gameBuild(targets[v]!, v);
+  const build = await gameBuild(targets[v]!, v),
+    release = await latestCatalogRelease(c),
+    asset = compatibleAsset(release, v, build.interfaceVersion);
   if (
     !asset ||
     !build.interfaceVersion ||
@@ -320,7 +322,20 @@ export async function installManaged(id: string, v: Variant) {
     await verifyOwned(await addonDirectory(v), current);
     return;
   }
-  const files = safeArchive(await downloadAsset(c.provider, asset));
+  const archiveBytes = await downloadAsset(c.provider, asset);
+  const files = safeArchive(archiveBytes);
+  await recordDownload(
+    {
+      provider: c.provider,
+      projectId: c.id,
+      releaseId: release.id,
+      version: release.tag,
+      fileName: asset.name,
+      variant: v,
+      targetPath: targets[v],
+    },
+    archiveBytes,
+  );
   const folders = [
     ...new Set(
       Object.keys(files)
