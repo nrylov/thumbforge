@@ -3,8 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Installed, Variant, Release } from '../src/model.ts';
 import { catalog } from './catalog.ts';
-import { latestRelease } from './providers.ts';
-import { limitedFetch } from './github.ts';
+import { latestRelease, downloadAsset } from './providers.ts';
 import { safeArchive, compatibleAsset } from './core.ts';
 import { assertGameStopped, gameBuild } from './game.ts';
 export const managedDataRoot = path.resolve(process.env.THUMBFORGE_DATA_DIR || '.thumbforge');
@@ -46,7 +45,7 @@ async function readManifest(p: string): Promise<Installed | undefined> {
     throw e;
   }
 }
-export async function addonDirectory(v: Variant) {
+export async function addonDirectory(v: Variant, create = true) {
   const root = targets[v];
   if (!root) throw new Error('No WoW installation selected.');
   if ((await fs.realpath(root)) !== root)
@@ -54,10 +53,12 @@ export async function addonDirectory(v: Variant) {
   let p = root;
   for (const component of ['Interface', 'AddOns']) {
     p = path.join(p, component);
-    try {
-      await fs.mkdir(p);
-    } catch (e: any) {
-      if (e.code !== 'EEXIST') throw e;
+    if (create) {
+      try {
+        await fs.mkdir(p);
+      } catch (e: any) {
+        if (e.code !== 'EEXIST') throw e;
+      }
     }
     const stat = await fs.lstat(p);
     if (!stat.isDirectory() || stat.isSymbolicLink())
@@ -185,7 +186,19 @@ export async function managedRecords(v: Variant) {
   const list: Installed[] = [];
   for (const c of catalog) {
     const i = await readManifest(store(v, c.id));
-    if (i) list.push(i);
+    if (i) {
+      let health: Installed['health'] = { status: 'ok' };
+      try {
+        await verifyOwned(await addonDirectory(v, false), i);
+      } catch (e) {
+        health = { status: 'modified', message: (e as Error).message };
+      }
+      list.push({
+        ...i,
+        health,
+        canRollback: !!(await readManifest(store(v, c.id) + '.previous')),
+      });
+    }
   }
   return list;
 }
@@ -287,6 +300,7 @@ export async function installManaged(id: string, v: Variant) {
   if (!c) throw new Error('Unknown project.');
   const current = await readManifest(store(v, id));
   if (current?.pinned) throw new Error('Unpin this addon before updating.');
+  if (current) await verifyOwned(await addonDirectory(v, false), current);
   const release = await latestRelease(c.provider, c.repo),
     asset = compatibleAsset(release, v),
     build = await gameBuild(targets[v]!, v);
@@ -296,11 +310,17 @@ export async function installManaged(id: string, v: Variant) {
     !verifyBuild(release, v, asset.name, build.interfaceVersion)
   )
     throw new Error('The latest release does not declare support for this installed WoW build.');
+  if (release.requiredDependencies?.length)
+    throw new Error(
+      'This release requires additional CurseForge dependencies: ' +
+        release.requiredDependencies.join(', ') +
+        '. Automatic dependency resolution is not yet available.',
+    );
   if (current?.releaseId === release.id && current.assetName === asset.name) {
     await verifyOwned(await addonDirectory(v), current);
     return;
   }
-  const files = safeArchive(await limitedFetch(asset.browser_download_url, 30 * 1024 * 1024));
+  const files = safeArchive(await downloadAsset(c.provider, asset));
   const folders = [
     ...new Set(
       Object.keys(files)
@@ -340,6 +360,7 @@ export async function installManaged(id: string, v: Variant) {
         folders,
         installedAt: new Date().toISOString(),
         pinned: false,
+        autoUpdate: current?.autoUpdate,
         targetPath: targets[v],
         interfaceVersion: build.interfaceVersion,
       },
@@ -361,6 +382,7 @@ export async function removeManaged(id: string, v: Variant) {
 }
 export async function rollbackManaged(id: string, v: Variant) {
   const dest = store(v, id),
+    current = await readManifest(dest),
     previous = await readManifest(dest + '.previous');
   if (!previous) throw new Error('No previous version is available.');
   // Copy before commit replaces the retained backup.
@@ -368,8 +390,20 @@ export async function rollbackManaged(id: string, v: Variant) {
   await fs.mkdir(path.dirname(source), { recursive: true });
   await fs.cp(path.join(dest + '.previous', 'files'), source, { recursive: true });
   try {
-    await commit(v, id, { ...previous, pinned: true }, source);
+    await commit(
+      v,
+      id,
+      { ...previous, autoUpdate: current ? current.autoUpdate : previous.autoUpdate, pinned: true },
+      source,
+    );
   } finally {
     await fs.rm(source, { recursive: true, force: true });
   }
+}
+
+export async function setManagedAuto(id: string, v: Variant, value: boolean) {
+  const dest = store(v, id),
+    record = await readManifest(dest);
+  if (!record) throw new Error('Addon is not installed.');
+  await json(path.join(dest, 'manifest.json'), { ...record, autoUpdate: value });
 }

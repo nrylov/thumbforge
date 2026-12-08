@@ -15,11 +15,15 @@ export interface CatalogEntry {
   description: string;
   color: string;
   monogram: string;
+  website?: string;
+  featured?: boolean;
+  setup?: string;
 }
 export interface ReleaseAsset {
   name: string;
   size: number;
   browser_download_url: string;
+  sha1?: string;
 }
 export interface Release {
   id: string;
@@ -28,6 +32,7 @@ export interface Release {
   url: string;
   body: string;
   assets: ReleaseAsset[];
+  requiredDependencies?: string[];
   metadata: {
     filename: string;
     nolib?: boolean;
@@ -43,6 +48,9 @@ export interface Installed {
   folders: string[];
   installedAt: string;
   pinned: boolean;
+  autoUpdate?: boolean;
+  canRollback?: boolean;
+  health?: { status: 'ok' | 'modified'; message?: string };
   targetPath?: string;
   interfaceVersion?: number;
   folderHashes?: Record<string, string>;

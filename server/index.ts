@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { catalog } from './catalog.ts';
+import { curseforgeStatus, testCurseforgeKey, setCurseforgeKey } from './curseforge.ts';
 import { latestRelease } from './providers.ts';
 import {
   initialize,
@@ -18,6 +19,7 @@ import {
   log,
   dataRoot,
   configureTarget,
+  setAddonAuto,
 } from './library.ts';
 import { variants, type Variant } from '../src/model.ts';
 const port = Number(process.env.PORT || 4173),
@@ -78,11 +80,15 @@ const server = http.createServer(async (req, res) => {
             {
               id: 'curseforge',
               name: 'CurseForge',
-              status: 'planned-primary',
-              message: 'Awaiting API approval. Not used by this prototype.',
+              status: curseforgeStatus().configured ? 'known-projects' : 'needs-key',
+              message: 'Known project downloads supported. Full search awaits approved API access.',
             },
           ],
         });
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/api/providers') {
+        json(200, { curseforge: curseforgeStatus() });
         return;
       }
       if (req.method === 'GET' && url.pathname === '/api/state') {
@@ -116,7 +122,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && url.pathname.startsWith('/api/release/')) {
         const c = catalog.find((c) => c.id === url.pathname.split('/').pop());
         if (!c) throw new Error('Unknown project.');
-        json(200, await latestRelease(c.provider, c.repo));
+        json(200, await latestRelease(c.provider, c.repo, url.searchParams.get('refresh') === '1'));
         return;
       }
       if (req.method === 'POST') {
@@ -125,7 +131,26 @@ const server = http.createServer(async (req, res) => {
           raw += chunk;
           if (raw.length > 8192) throw new Error('Request too large.');
         }
-        const body = JSON.parse(raw || '{}');
+        let body: any;
+        try {
+          body = JSON.parse(raw || '{}');
+        } catch {
+          throw new Error('Invalid JSON request.');
+        }
+        if (!body || typeof body !== 'object' || Array.isArray(body))
+          throw new Error('Invalid request object.');
+        if (url.pathname === '/api/providers/curseforge') {
+          if (typeof body.key !== 'string') throw new Error('API key is required.');
+          const result = await serialize(async () => {
+            if (!body.key) {
+              setCurseforgeKey('');
+              return curseforgeStatus();
+            }
+            return testCurseforgeKey(body.key);
+          });
+          json(200, { curseforge: result });
+          return;
+        }
         if (url.pathname === '/api/scan') {
           if (typeof body.path !== 'string') throw new Error('Folder path is required.');
           json(200, await scan(body.path));
@@ -151,8 +176,11 @@ const server = http.createServer(async (req, res) => {
           throw new Error('Unknown addon or variant.');
         const v = body.variant as Variant;
         await serialize(async () => {
-          if (url.pathname === '/api/install') await install(body.id, v);
-          else if (url.pathname === '/api/pin') {
+          if (url.pathname === '/api/install') await install(body.id, v, body.automatic === true);
+          else if (url.pathname === '/api/addon-settings') {
+            if (typeof body.autoUpdate !== 'boolean') throw new Error('Invalid update policy.');
+            await setAddonAuto(body.id, v, body.autoUpdate);
+          } else if (url.pathname === '/api/pin') {
             if (typeof body.pinned !== 'boolean') throw new Error('Invalid pin setting.');
             await pin(body.id, v, body.pinned);
           } else if (url.pathname === '/api/remove') await remove(body.id, v);

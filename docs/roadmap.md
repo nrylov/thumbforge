@@ -1,11 +1,11 @@
 # Roadmap
 
-A [local proof of concept](proof-of-concept.md) now implements the initial UI, experimental browser gamepad navigation, curated GitHub catalog, read-only scan, and sandbox plus real-game install/update/pin/rollback/automatic checks. macOS WoW Forever is the first live installation target. Milestones below describe the full desktop product; native input, broad cross-platform game integration, and distributable installers remain unfinished.
+Iteration 3 implements experimental browser gamepad navigation, a curated GitHub and CurseForge catalog, read-only scanning, and sandbox and real-game addon management. It adds installed versions, local modification health, rollback availability, per-addon automatic-update opt-outs, and persistent activity. ControllerForever 3.9.65 installed alongside BigWigs on macOS WoW Forever 1.60.1.71309. After macOS UI and core validation, the next hardware target is Windows on the ROG Xbox Ally X. [Prototype scope and validation](proof-of-concept.md)
 
 ## 0. Foundations and access
 
 - Confirm working name, select open-source license, and document supported targets.
-- Define a curated GitHub addon catalog and investigate other providers' integration conditions. CurseForge approval is not a launch requirement.
+- Keep curated GitHub releases and the ControllerForever known-project integration available while full CurseForge catalog access awaits approval. Confirm distribution terms for each provider.
 - Test a Rust/Tauri shell with native controller events on Steam Deck Gaming Mode and Windows handheld hardware.
 - Prove focus navigation, button prompts, text entry, folder selection, connect/disconnect, and keyboard/mouse coexistence.
 
@@ -29,17 +29,17 @@ Exit: interrupted and malicious archives cannot escape the target or damage exis
 
 ## 3. Discover and manage
 
-- Ship searchable curated GitHub catalog entries with author attribution, verified release-asset selection, supported variants, and upstream links.
-- Integrate additional approved providers and per-provider availability states as access permits.
-- Add search/filter/sort, details/changelogs, release channels, dependencies, and existing-addon adoption.
-- Support update one/all, pinning, modified-file warnings, and source conflict handling.
+- Expand the searchable curated catalog and its source and category filters, sorting, and release details. Preserve author attribution, compatibility checks, and upstream links.
+- Add full CurseForge catalog search after approval. Integrate additional authorized providers with distinct availability states.
+- Add beta and alpha release channels, automatic dependency resolution, manual ZIP import, and unmanaged-addon adoption. The current CurseForge adapter blocks files with required external dependencies.
+- Extend source conflict handling for a growing catalog while preserving individual and bulk updates, pins, and local modification warnings.
 
 Exit: compatible releases are selected correctly across supported WoW variants; blocked downloads and ambiguous adoption have clear resolution paths.
 
 ## 4. Automatic updates and polish
 
-- Add opt-in while-running update policies with per-addon overrides and pinned-version protection.
-- Handle game-running deferral, offline operation, retries, suspend/resume, and activity history.
+- Extend the existing global opt-in, per-addon opt-out, and pin rules to desktop lifecycle events.
+- Verify game-running deferral, offline operation, retries, suspend/resume, and persistent activity on target hardware.
 - Audit accessibility, text scaling, focus restoration, input glyphs, performance, and power use.
 
 Exit: successful acceptance flows from product.md on real handhelds and desktop input methods; no settings loss or duplicate writes during recovery.

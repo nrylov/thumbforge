@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Gamepad2,
@@ -22,7 +22,6 @@ import {
   LoaderCircle,
   AlertCircle,
   Package,
-  ArrowUpRight,
 } from 'lucide-react';
 import { api, connect } from './api';
 import { useController } from './input';
@@ -33,12 +32,19 @@ import {
   type Release,
   type AppState,
   type Installation,
+  type Installed,
 } from './model';
 import { compatibleAsset } from './compatibility';
 import './style.css';
 type Page = 'discover' | 'installed' | 'activity' | 'settings';
 const pages: Page[] = ['discover', 'installed', 'activity', 'settings'];
 const empty: AppState = { installed: [], autoUpdate: false, activity: [], targets: {} };
+const canFetchRelease = (c: CatalogEntry, curseforgeConnected: boolean) =>
+  c.provider !== 'curseforge' || curseforgeConnected;
+const canUpdate = (i: Installed) => !i.pinned && i.health?.status !== 'modified';
+const displayTag = (c: CatalogEntry, tag: string) =>
+  c.id === 'controllerforever' ? tag.replace(/^ControllerForever[\s_-]*(?=v?\d)/i, '') : tag;
+
 function App() {
   const [page, setPage] = useState<Page>('discover'),
     [variant, setVariant] = useState<Variant>('forever'),
@@ -62,13 +68,21 @@ function App() {
     [scanWarnings, setScanWarnings] = useState<string[]>([]),
     [confirm, setConfirm] = useState<CatalogEntry | null>(null),
     [keyboard, setKeyboard] = useState<'search' | 'path' | null>(null),
-    [shift, setShift] = useState(false);
+    [shift, setShift] = useState(false),
+    [providerState, setProviderState] = useState({
+      curseforge: { configured: false, search: 'pending-approval' },
+    }),
+    [keyInput, setKeyInput] = useState(''),
+    [source, setSource] = useState('all'),
+    [sort, setSort] = useState('recommended'),
+    [libraryFilter, setLibraryFilter] = useState('all');
   const busyRef = useRef(false),
     autoRef = useRef(false),
-    releaseRef = useRef(releases),
+    curseforgeConnectedRef = useRef(false),
     stateRef = useRef(state),
     catalogRef = useRef(catalog);
-  releaseRef.current = releases;
+  const curseforgeConnected = providerState.curseforge.configured;
+  curseforgeConnectedRef.current = curseforgeConnected;
   stateRef.current = state;
   catalogRef.current = catalog;
   autoRef.current = state.autoUpdate;
@@ -82,6 +96,20 @@ function App() {
     : `${currentVariant.label} sandbox`;
   const modal = !!details || scanOpen || versionMenu || !!confirm || !!keyboard;
   const focusBefore = useRef<HTMLElement | null>(null);
+  function resetFilters() {
+    setQuery('');
+    setCategory('All addons');
+    setSource('all');
+    setLibraryFilter('all');
+  }
+  function navigate(next: Page) {
+    if (next === page) return;
+    resetFilters();
+    setPage(next);
+  }
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, [page, variant]);
   useEffect(() => {
     if (modal) {
       focusBefore.current = document.activeElement as HTMLElement;
@@ -90,7 +118,7 @@ function App() {
         0,
       );
       return () => clearTimeout(t);
-    } else focusBefore.current?.focus();
+    } else focusBefore.current?.focus({ preventScroll: true });
   }, [modal, details?.id, scanOpen, versionMenu, confirm?.id]);
   useEffect(() => {
     if (!keyboard) return;
@@ -100,9 +128,9 @@ function App() {
     );
     return () => clearTimeout(t);
   }, [keyboard]);
-  async function fetchRelease(c: CatalogEntry) {
+  async function fetchRelease(c: CatalogEntry, refresh = false) {
     try {
-      const r = await api<Release>(`release/${c.id}`);
+      const r = await api<Release>(`release/${c.id}${refresh ? '?refresh=1' : ''}`);
       setReleases((v) => ({ ...v, [c.id]: r }));
       setReleaseErrors((v) => {
         const n = { ...v };
@@ -121,19 +149,23 @@ function App() {
     (async () => {
       try {
         await connect();
-        const [c, s, r] = await Promise.all([
+        const [c, s, r, providers] = await Promise.all([
           api<{ catalog: CatalogEntry[] }>('catalog'),
           api<AppState>('state'),
           api<{ roots: string[]; sandbox: string }>('roots'),
+          api<typeof providerState>('providers'),
         ]);
         if (!active) return;
         setCatalog(c.catalog);
         setState(s);
         setRoots(r.roots);
         setSandbox(r.sandbox);
+        setProviderState(providers);
         setReady(true);
         await Promise.allSettled([
-          ...c.catalog.map(fetchRelease),
+          ...c.catalog
+            .filter((entry) => canFetchRelease(entry, providers.curseforge.configured))
+            .map((entry) => fetchRelease(entry)),
           api<{ installations: Installation[]; warnings: string[] }>('installations').then(
             (found) => {
               if (active) {
@@ -191,32 +223,44 @@ function App() {
       },
     );
   }
-  async function updateAll(target?: Variant) {
+  async function updateAll(target?: Variant, automatic = false) {
     await run('Checking addon updates', async () => {
       const list = stateRef.current.installed.filter(
-        (i) => !i.pinned && (!target || i.variant === target),
+        (i) =>
+          canUpdate(i) &&
+          (!target || i.variant === target) &&
+          (!automatic || i.autoUpdate !== false),
       );
       let updated = 0;
+      let skippedSource = false;
       const failures: string[] = [];
       for (const i of list) {
-        const c = catalogRef.current.find((c) => c.id === i.projectId)!;
+        const c = catalogRef.current.find((c) => c.id === i.projectId);
+        if (!c) continue;
+        if (!canFetchRelease(c, curseforgeConnectedRef.current)) {
+          skippedSource = true;
+          continue;
+        }
         try {
-          const r = await fetchRelease(c);
-          const asset = compatibleAsset(r, i.variant);
+          const r = await fetchRelease(c, true);
+          const asset = compatibleAsset(r, i.variant, i.interfaceVersion);
           if (asset && (r.id !== i.releaseId || asset.name !== i.assetName)) {
-            await api('install', { id: i.projectId, variant: i.variant });
+            await api('install', { id: i.projectId, variant: i.variant, automatic });
             updated++;
           }
         } catch (e) {
           failures.push(`${c.name}: ${(e as Error).message}`);
         }
       }
+      const summary = failures.length
+        ? `${updated} updated. ${failures.join(' ')}`
+        : updated || skippedSource
+          ? `${updated} addon${updated === 1 ? '' : 's'} updated.`
+          : 'Your eligible addons are up to date.';
       setNotice({
-        text: failures.length
-          ? `${updated} updated. ${failures.join(' ')}`
-          : updated
-            ? `${updated} addon${updated === 1 ? '' : 's'} updated.`
-            : 'Your eligible addons are up to date.',
+        text: skippedSource
+          ? `${summary} Connect CurseForge in Settings to check its addons.`
+          : summary,
         error: failures.length > 0,
       });
     });
@@ -225,7 +269,7 @@ function App() {
     if (!ready) return;
     const timer = setInterval(
       () => {
-        if (autoRef.current && !busyRef.current) void updateAll();
+        if (autoRef.current && !busyRef.current) void updateAll(undefined, true);
       },
       15 * 60 * 1000,
     );
@@ -238,30 +282,46 @@ function App() {
       else if (details) setDetails(null);
       else if (scanOpen) setScanOpen(false);
       else if (versionMenu) setVersionMenu(false);
-      else setPage('installed');
+      else navigate('installed');
     },
     tab: (d) => {
-      if (!modal) setPage(pages[(pages.indexOf(page) + d + pages.length) % pages.length]);
+      if (!modal) navigate(pages[(pages.indexOf(page) + d + pages.length) % pages.length]);
     },
     update: () => {
       if (!modal && ready) void updateAll(variant);
     },
   });
   const installed = state.installed.filter((i) => i.variant === variant),
-    updates = installed.filter(
-      (i) =>
-        !i.pinned &&
-        releases[i.projectId] &&
-        compatibleAsset(releases[i.projectId], variant, selectedInterface) &&
-        (releases[i.projectId].id !== i.releaseId ||
-          compatibleAsset(releases[i.projectId], variant, selectedInterface)?.name !== i.assetName),
+    updates = installed.filter((i) => {
+      const c = catalog.find((entry) => entry.id === i.projectId);
+      const r = releases[i.projectId];
+      if (!c || !r || !canUpdate(i) || !canFetchRelease(c, curseforgeConnected)) return false;
+      const asset = compatibleAsset(r, variant, selectedInterface);
+      return !!asset && (r.id !== i.releaseId || asset.name !== i.assetName);
+    });
+  const searchTerm = query.trim().toLowerCase();
+  const filtersActive =
+    !!searchTerm || category !== 'All addons' || source !== 'all' || libraryFilter !== 'all';
+  const displayed = catalog
+    .filter(
+      (c) =>
+        (page !== 'installed' || installed.some((i) => i.projectId === c.id)) &&
+        (source === 'all' || c.provider === source) &&
+        (page !== 'installed' ||
+          libraryFilter === 'all' ||
+          (libraryFilter === 'pinned' && installed.some((i) => i.projectId === c.id && i.pinned)) ||
+          (libraryFilter === 'updates' && updates.some((i) => i.projectId === c.id))) &&
+        (category === 'All addons' || c.category === category) &&
+        `${c.name} ${c.description} ${c.author} ${c.category}`.toLowerCase().includes(searchTerm),
+    )
+    .sort((a, b) =>
+      sort === 'az'
+        ? a.name.localeCompare(b.name)
+        : sort === 'updated'
+          ? (Date.parse(releases[b.id]?.publishedAt || '') || 0) -
+            (Date.parse(releases[a.id]?.publishedAt || '') || 0)
+          : Number(!!b.featured) - Number(!!a.featured),
     );
-  const displayed = catalog.filter(
-    (c) =>
-      (page !== 'installed' || installed.some((i) => i.projectId === c.id)) &&
-      (category === 'All addons' || c.category === category) &&
-      `${c.name} ${c.description} ${c.author}`.toLowerCase().includes(query.toLowerCase()),
-  );
   async function doScan() {
     await run('Scanning folders · read only', async () => {
       const result = await api<{ installations: Installation[]; warnings: string[] }>('scan', {
@@ -270,42 +330,67 @@ function App() {
       setInstallations(result.installations);
       setScanWarnings(result.warnings);
       setScanOpen(false);
-      setPage('installed');
+      navigate('installed');
       setNotice({
         text: `Found ${result.installations.length} WoW installation candidate${result.installations.length === 1 ? '' : 's'}. Local addons stay unmanaged; no game files were changed.`,
       });
     });
   }
   const selectedRecord = details ? installed.find((i) => i.projectId === details.id) : undefined;
+  const detailSourceAvailable = details ? canFetchRelease(details, curseforgeConnected) : false;
+  const detailRelease = details && detailSourceAvailable ? releases[details.id] : undefined;
+  const detailAsset = detailRelease && compatibleAsset(detailRelease, variant, selectedInterface);
   function renderCard(c: CatalogEntry) {
-    const r = releases[c.id],
+    const sourceAvailable = canFetchRelease(c, curseforgeConnected),
+      r = sourceAvailable ? releases[c.id] : undefined,
       asset = r && compatibleAsset(r, variant, selectedInterface),
       i = installed.find((i) => i.projectId === c.id),
-      error = releaseErrors[c.id],
-      needsUpdate = i && r && asset && (i.releaseId !== r.id || i.assetName !== asset.name);
+      error = sourceAvailable ? releaseErrors[c.id] : undefined,
+      needsUpdate = i && updates.includes(i);
     return (
-      <article className="addon-card" key={c.id}>
+      <article className={`addon-card ${c.featured ? 'featured-card' : ''}`} key={c.id}>
+        {c.featured && (
+          <span className="featured-label">
+            <Gamepad2 size={14} /> HANDHELD ESSENTIAL
+          </span>
+        )}
         <div className="card-heading">
           <div className="addon-logo" style={{ '--addon': c.color } as React.CSSProperties}>
             {c.monogram}
           </div>
           <div className="source">
             <span className="source-dot" />
-            GitHub
+            {c.provider === 'curseforge' ? 'CurseForge' : 'GitHub'}
           </div>
         </div>
         <button data-nav className="card-title" onClick={() => setDetails(c)}>
           {c.name}
         </button>
-        <p className="author">by {c.author}</p>
+        <p className="author">
+          by {c.author}
+          {i && <span className="installed-version"> · Installed {displayTag(c, i.tag)}</span>}
+        </p>
         <p className="description">{c.description}</p>
         <div className="card-meta">
           <span>{c.category}</span>
-          <span>{r ? r.tag : error ? 'Unavailable' : 'Checking release…'}</span>
+          <span>
+            {r
+              ? displayTag(c, r.tag)
+              : !sourceAvailable
+                ? 'Needs API key'
+                : error
+                  ? 'Unavailable'
+                  : 'Checking release…'}
+          </span>
         </div>
         <div className="card-bottom">
           <span className={`compatibility ${asset ? 'supported' : ''}`}>
-            {i?.pinned ? (
+            {i?.health?.status === 'modified' ? (
+              <>
+                <AlertCircle size={14} />
+                Local changes detected
+              </>
+            ) : i?.pinned ? (
               <>
                 <Pin size={14} /> Pinned
               </>
@@ -317,16 +402,23 @@ function App() {
               <>
                 <AlertCircle size={14} /> Not declared for this version
               </>
+            ) : !sourceAvailable ? (
+              'CurseForge disconnected'
             ) : error ? (
               'Could not fetch release'
             ) : (
               'Loading publisher metadata'
             )}
           </span>
-          {error ? (
+          {!sourceAvailable ? (
+            <button data-nav className="small-button" onClick={() => navigate('settings')}>
+              Connect
+            </button>
+          ) : error ? (
             <button
               data-nav
               className="small-button"
+              disabled={!!busy}
               onClick={() => void fetchRelease(c).catch(() => {})}
             >
               Retry
@@ -350,6 +442,7 @@ function App() {
           )}
         </div>
         {error && <p className="inline-error">{error}</p>}
+        {i?.health?.message && <p className="inline-error">{i.health.message}</p>}
         {i && (
           <div className="installed-tools">
             <button data-nav onClick={() => void action(c, 'pin', !i.pinned)}>
@@ -372,7 +465,7 @@ function App() {
           href="#"
           onClick={(e) => {
             e.preventDefault();
-            setPage('discover');
+            navigate('discover');
           }}
           data-nav
         >
@@ -397,11 +490,8 @@ function App() {
               key={id}
               data-nav
               className={`nav-item ${page === id ? 'selected' : ''}`}
-              onClick={() => {
-                setPage(id);
-                setCategory('All addons');
-                setQuery('');
-              }}
+              aria-current={page === id ? 'page' : undefined}
+              onClick={() => navigate(id)}
             >
               <Icon size={19} />
               {label}
@@ -414,13 +504,9 @@ function App() {
         <div className="sidebar-bottom">
           <div className="provider-indicator">
             <span />
-            GitHub Releases source
+            {curseforgeConnected ? 'CurseForge + GitHub' : 'GitHub Releases'}
           </div>
-          <p>
-            CurseForge planned as primary,
-            <br />
-            pending API approval.
-          </p>
+          <p>CurseForge catalog search awaits approval.</p>
           <div className="prototype-badge">
             PROOF OF CONCEPT <span>0.1</span>
           </div>
@@ -457,24 +543,23 @@ function App() {
         <main id="main">
           <div className="page-heading">
             <div>
-              <div className="eyebrow">YOUR NEXT SESSION, SORTED</div>
               <h1>
                 {page === 'discover'
-                  ? 'Find your next essential.'
+                  ? 'Discover addons'
                   : page === 'installed'
-                    ? 'Your setup, in one place.'
+                    ? 'My addons'
                     : page === 'activity'
-                      ? 'Every change, accounted for.'
-                      : 'Make yourself at home.'}
+                      ? 'Activity'
+                      : 'Settings'}
               </h1>
               <p>
                 {page === 'discover'
-                  ? 'A small, curated collection. Direct from the people who build it.'
+                  ? 'Browse a curated collection of addons for your version of WoW.'
                   : page === 'installed'
                     ? `Manage addons for ${location}.`
                     : page === 'activity'
-                      ? 'Download results and errors from this server session.'
-                      : 'A few useful controls for this first iteration.'}
+                      ? 'Install results, changes, and errors across your sessions.'
+                      : 'Manage automatic updates, addon sources, and your local workspace.'}
               </p>
             </div>
             {page === 'installed' && (
@@ -535,7 +620,10 @@ function App() {
                   <Search size={18} />
                   <input
                     data-nav
-                    aria-label="Search curated addons"
+                    id="addon-search"
+                    aria-label={
+                      page === 'installed' ? 'Search installed addons' : 'Search curated addons'
+                    }
                     placeholder="Search addons, authors, or categories"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
@@ -548,12 +636,57 @@ function App() {
                     <Keyboard size={18} />
                   </button>
                 </div>
+                <button
+                  data-nav
+                  className="secondary"
+                  disabled={!ready || !!busy}
+                  onClick={() =>
+                    void run('Refreshing releases', async () => {
+                      const available = catalog.filter((c) =>
+                        canFetchRelease(c, curseforgeConnected),
+                      );
+                      const result = await Promise.allSettled(
+                        available.map((c) => fetchRelease(c, true)),
+                      );
+                      const failed = result.filter((r) => r.status === 'rejected').length;
+                      const summary = failed
+                        ? `${result.length - failed} releases refreshed. ${failed} unavailable. See the addon cards for details.`
+                        : 'Release information refreshed.';
+                      setNotice({
+                        text:
+                          available.length < catalog.length
+                            ? `${summary} Connect CurseForge in Settings to refresh its addons.`
+                            : summary,
+                        error: failed > 0,
+                      });
+                    })
+                  }
+                >
+                  <RefreshCw size={16} />
+                  Refresh
+                </button>
+                <button
+                  data-nav
+                  className="secondary sort-button"
+                  onClick={() =>
+                    setSort((s) =>
+                      s === 'recommended' ? 'az' : s === 'az' ? 'updated' : 'recommended',
+                    )
+                  }
+                >
+                  Sort:{' '}
+                  {sort === 'recommended'
+                    ? 'Recommended'
+                    : sort === 'az'
+                      ? 'Name'
+                      : 'Recently released'}
+                </button>
                 <span className="result-count">
                   {displayed.length} {displayed.length === 1 ? 'addon' : 'addons'}
                 </span>
               </div>
-              <div className="category-list" aria-label="Filter by category">
-                {['All addons', 'Encounters', 'Interface', 'Utilities'].map((cat) => (
+              <div className="category-list" role="group" aria-label="Filter by category">
+                {['All addons', 'Controller', 'Encounters', 'Interface', 'Utilities'].map((cat) => (
                   <button
                     data-nav
                     aria-pressed={category === cat}
@@ -564,6 +697,50 @@ function App() {
                   </button>
                 ))}
               </div>
+              <div className="source-filters">
+                <div
+                  className="source-filter-group"
+                  role="group"
+                  aria-label="Filter by addon source"
+                >
+                  {[
+                    { id: 'all', label: 'All sources' },
+                    { id: 'curseforge', label: 'CurseForge' },
+                    { id: 'github', label: 'GitHub' },
+                  ].map((s) => (
+                    <button
+                      data-nav
+                      key={s.id}
+                      aria-pressed={source === s.id}
+                      onClick={() => setSource(s.id)}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+                {page === 'installed' && (
+                  <div
+                    className="library-filters"
+                    role="group"
+                    aria-label="Filter by install status"
+                  >
+                    {[
+                      { id: 'all', label: 'All installed' },
+                      { id: 'updates', label: `Updates (${updates.length})` },
+                      { id: 'pinned', label: 'Pinned' },
+                    ].map((f) => (
+                      <button
+                        data-nav
+                        key={f.id}
+                        aria-pressed={libraryFilter === f.id}
+                        onClick={() => setLibraryFilter(f.id)}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <div className="section-title">
                 <h2>
                   {page === 'discover'
@@ -572,7 +749,7 @@ function App() {
                       ? 'Installed addons'
                       : 'Sandbox addons'}
                 </h2>
-                <span>{currentVariant.label} · GitHub Releases</span>
+                <span>{currentVariant.label} · Curated sources</span>
               </div>
               {!ready && !connectionError ? (
                 <div className="empty">
@@ -584,27 +761,38 @@ function App() {
               ) : (
                 <div className="empty">
                   <Package size={34} />
-                  <h3>
-                    {query || category !== 'All addons'
-                      ? 'No matching addons'
-                      : 'No addons installed here yet.'}
-                  </h3>
-                  <p>
-                    {query || category !== 'All addons'
-                      ? 'Try another search or category.'
-                      : 'Head to Discover and install a compatible addon into the selected destination.'}
-                  </p>
-                  <button
-                    data-nav
-                    className="secondary"
-                    onClick={() => {
-                      setPage('discover');
-                      setQuery('');
-                      setCategory('All addons');
-                    }}
-                  >
-                    Browse addons
-                  </button>
+                  {filtersActive ? (
+                    <>
+                      <h3>No matching addons</h3>
+                      <p>
+                        {libraryFilter === 'updates' && !updates.length
+                          ? 'No eligible addons have a compatible update available for this version.'
+                          : libraryFilter === 'pinned' && !installed.some((i) => i.pinned)
+                            ? 'No addons are pinned for this version.'
+                            : 'No addons match your current search and filters for this version.'}
+                      </p>
+                      <button
+                        data-nav
+                        className="secondary"
+                        onClick={() => {
+                          resetFilters();
+                          document.getElementById('addon-search')?.focus();
+                        }}
+                      >
+                        Clear filters
+                      </button>
+                    </>
+                  ) : page === 'installed' ? (
+                    <>
+                      <h3>No addons installed here yet</h3>
+                      <p>Install a compatible addon from Discover into the selected destination.</p>
+                      <button data-nav className="secondary" onClick={() => navigate('discover')}>
+                        Browse addons
+                      </button>
+                    </>
+                  ) : (
+                    <h3>No addons to show</h3>
+                  )}
                 </div>
               )}
               {page === 'discover' && (
@@ -632,15 +820,15 @@ function App() {
                     installations
                       .filter((i) => i.variant === variant)
                       .map((i) => (
-                        <div key={i.path} className="local-install">
-                          <h3>
-                            {variants.find((v) => v.id === i.variant)?.label}{' '}
-                            <span>
+                        <div key={`${i.variant}:${i.path}`} className="local-install">
+                          <div className="local-install-heading">
+                            <h3>{currentVariant.label}</h3>
+                            <span className="local-build">
                               {i.build
                                 ? `Verified Battle.net build ${i.build}`
                                 : 'Folder-based candidate · build unverified'}
                             </span>
-                          </h3>
+                          </div>
                           <p className="path">{i.path}</p>
                           <button
                             data-nav
@@ -660,23 +848,26 @@ function App() {
                           {i.addons.length === 0 ? (
                             <p>No addon TOCs found.</p>
                           ) : (
-                            <div className="local-list">
-                              {i.addons.map((a) => (
-                                <div key={a.folder}>
-                                  <strong>{a.title}</strong>
-                                  <span>{a.version}</span>
-                                  <span>
-                                    {installed.some(
-                                      (record) =>
-                                        record.folders.includes(a.folder) &&
-                                        record.targetPath === i.path,
-                                    )
-                                      ? 'Managed by Thumbforge'
-                                      : 'Unmanaged'}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
+                            <details className="local-addon-disclosure">
+                              <summary data-nav>Addon folders ({i.addons.length})</summary>
+                              <ul className="local-list">
+                                {i.addons.map((a) => (
+                                  <li key={a.folder}>
+                                    <strong>{a.title}</strong>
+                                    <span>{a.version}</span>
+                                    <span>
+                                      {installed.some(
+                                        (record) =>
+                                          record.folders.includes(a.folder) &&
+                                          record.targetPath === i.path,
+                                      )
+                                        ? 'Managed by Thumbforge'
+                                        : 'Unmanaged'}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
                           )}
                         </div>
                       ))
@@ -775,12 +966,93 @@ function App() {
                   <div>
                     <strong>CurseForge</strong>
                     <p>
-                      Planned primary source if API access is approved. This prototype makes no
-                      CurseForge requests.
+                      ControllerForever downloads and updates use its known project ID. Full catalog
+                      search awaits approved access.
                     </p>
                   </div>
-                  <span className="status-tag pending">PLANNED</span>
+                  <span className={`status-tag ${curseforgeConnected ? '' : 'pending'}`}>
+                    {curseforgeConnected ? 'CONNECTED' : 'NEEDS KEY'}
+                  </span>
                 </div>
+                <form
+                  className="provider-connect"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void run('Connecting CurseForge', async () => {
+                      const result = await api<typeof providerState>('providers/curseforge', {
+                        key: keyInput,
+                      });
+                      setProviderState(result);
+                      setKeyInput('');
+                      await Promise.allSettled(
+                        catalog
+                          .filter((c) => c.provider === 'curseforge')
+                          .map((c) => fetchRelease(c)),
+                      );
+                      setNotice({
+                        text: 'CurseForge connected for this server session.',
+                      });
+                    });
+                  }}
+                >
+                  <label htmlFor="curseforge-key">API key</label>
+                  <div className="path-input">
+                    <input
+                      data-nav
+                      id="curseforge-key"
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={keyInput}
+                      onChange={(e) => setKeyInput(e.target.value)}
+                      placeholder="Paste your CurseForge API key"
+                    />
+                  </div>
+                  <div className="dialog-actions">
+                    <button
+                      data-nav
+                      type="submit"
+                      className="primary"
+                      disabled={!!busy || !keyInput.trim()}
+                    >
+                      Connect for this session
+                    </button>
+                    {curseforgeConnected && (
+                      <button
+                        data-nav
+                        type="button"
+                        className="secondary"
+                        disabled={!!busy}
+                        onClick={() =>
+                          void run('Disconnecting CurseForge', async () => {
+                            setProviderState(await api('providers/curseforge', { key: '' }));
+                            const sourceEntries = catalog.filter(
+                              (c) => c.provider === 'curseforge',
+                            );
+                            setReleases((r) => {
+                              const next = { ...r };
+                              sourceEntries.forEach((c) => delete next[c.id]);
+                              return next;
+                            });
+                            setReleaseErrors((errors) => {
+                              const next = { ...errors };
+                              sourceEntries.forEach((c) => delete next[c.id]);
+                              return next;
+                            });
+                            setNotice({ text: 'CurseForge disconnected for this server session.' });
+                          })
+                        }
+                      >
+                        Disconnect
+                      </button>
+                    )}
+                  </div>
+                  <p>
+                    The local backend keeps this key in memory for the current server session.
+                    Reconnect after restarting the server or set the backend{' '}
+                    <code>CURSEFORGE_API_KEY</code> environment variable.
+                  </p>
+                </form>
               </section>
               <section className="settings-panel">
                 <h2>Local workspace</h2>
@@ -944,10 +1216,11 @@ function App() {
                       key={v.id}
                       aria-pressed={v.id === variant}
                       onClick={() => {
-                        setVariant(v.id);
+                        if (v.id !== variant) {
+                          resetFilters();
+                          setVariant(v.id);
+                        }
                         setVersionMenu(false);
-                        setQuery('');
-                        setCategory('All addons');
                       }}
                     >
                       <span className="game-icon">W</span>
@@ -1058,7 +1331,10 @@ function App() {
                       </div>
                       <div>
                         <h2 id="dialog-title">{details.name}</h2>
-                        <p>by {details.author} · GitHub</p>
+                        <p>
+                          by {details.author} ·{' '}
+                          {details.provider === 'curseforge' ? 'CurseForge' : 'GitHub'}
+                        </p>
                       </div>
                     </div>
                     <button
@@ -1070,52 +1346,90 @@ function App() {
                     </button>
                   </div>
                   <p className="muted">{details.description}</p>
+                  {details.setup && (
+                    <div className="setup-callout">
+                      <Gamepad2 size={20} />
+                      <p>{details.setup}</p>
+                    </div>
+                  )}
+                  {selectedRecord?.health?.message && (
+                    <div className="notice error">{selectedRecord.health.message}</div>
+                  )}
+                  {detailRelease && (
+                    <p className="release-summary">
+                      Stable release · {new Date(detailRelease.publishedAt).toLocaleDateString()} ·{' '}
+                      {(
+                        (detailAsset?.size || detailRelease.assets[0]?.size || 0) /
+                        1024 /
+                        1024
+                      ).toFixed(1)}{' '}
+                      MB download
+                    </p>
+                  )}
+                  {detailRelease?.requiredDependencies?.length ? (
+                    <div className="notice error">
+                      Additional required projects: {detailRelease.requiredDependencies.join(', ')}.
+                      Dependency installation is not yet automated.
+                    </div>
+                  ) : null}
                   <div className="detail-facts">
                     <span>
                       Selected version<strong>{currentVariant.label}</strong>
                     </span>
                     <span>
                       Latest upstream release
-                      <strong>{releases[details.id]?.tag || 'Unavailable'}</strong>
+                      <strong>
+                        {detailRelease ? displayTag(details, detailRelease.tag) : 'Unavailable'}
+                      </strong>
                     </span>
                     <span>
-                      Installed version<strong>{selectedRecord?.tag || 'Not installed'}</strong>
+                      Installed version
+                      <strong>
+                        {selectedRecord ? displayTag(details, selectedRecord.tag) : 'Not installed'}
+                      </strong>
                     </span>
                   </div>
                   <div className="dialog-actions">
                     <a
                       data-nav
                       className="secondary"
-                      href={`https://github.com/${details.repo}`}
+                      href={details.website || `https://github.com/${details.repo}`}
                       target="_blank"
                       rel="noreferrer"
                     >
                       <ExternalLink size={16} />
                       Author’s project
                     </a>
-                    <button
-                      data-nav
-                      className="primary"
-                      disabled={
-                        !!busy ||
-                        !releases[details.id] ||
-                        !compatibleAsset(releases[details.id], variant, selectedInterface) ||
-                        (!!selectedRecord &&
-                          (selectedRecord.pinned ||
-                            (selectedRecord.releaseId === releases[details.id]?.id &&
-                              selectedRecord.assetName ===
-                                compatibleAsset(releases[details.id], variant, selectedInterface)
-                                  ?.name)))
-                      }
-                      onClick={() => void action(details, 'install')}
-                    >
-                      <Download size={17} />
-                      {selectedRecord
-                        ? 'Update addon'
-                        : targetPath
-                          ? 'Install into WoW'
-                          : 'Install in sandbox'}
-                    </button>
+                    {detailSourceAvailable ? (
+                      <button
+                        data-nav
+                        className="primary"
+                        disabled={
+                          !!busy ||
+                          !detailAsset ||
+                          (!!selectedRecord && !updates.includes(selectedRecord))
+                        }
+                        onClick={() => void action(details, 'install')}
+                      >
+                        <Download size={17} />
+                        {selectedRecord
+                          ? 'Update addon'
+                          : targetPath
+                            ? 'Install into WoW'
+                            : 'Install in sandbox'}
+                      </button>
+                    ) : (
+                      <button
+                        data-nav
+                        className="primary"
+                        onClick={() => {
+                          setDetails(null);
+                          navigate('settings');
+                        }}
+                      >
+                        Connect CurseForge
+                      </button>
+                    )}
                   </div>
                   {selectedRecord && (
                     <div className="manage-actions">
@@ -1131,7 +1445,16 @@ function App() {
                       <button
                         data-nav
                         className="secondary"
-                        disabled={!!busy}
+                        disabled={
+                          !!busy ||
+                          !selectedRecord.canRollback ||
+                          selectedRecord.health?.status === 'modified'
+                        }
+                        title={
+                          selectedRecord.canRollback
+                            ? 'Restore the retained previous version'
+                            : 'No previous version retained yet'
+                        }
                         onClick={() => void action(details, 'rollback')}
                       >
                         <RotateCcw size={16} />
@@ -1151,11 +1474,55 @@ function App() {
                       </button>
                     </div>
                   )}
+                  {selectedRecord && (
+                    <div className="addon-policy">
+                      <button
+                        data-nav
+                        role="switch"
+                        aria-checked={selectedRecord.autoUpdate !== false}
+                        className="switch-row"
+                        disabled={!!busy}
+                        onClick={() =>
+                          void run('Saving addon policy', async () => {
+                            await api('addon-settings', {
+                              id: details.id,
+                              variant,
+                              autoUpdate: selectedRecord.autoUpdate === false,
+                            });
+                          })
+                        }
+                      >
+                        <span>
+                          Include in automatic updates
+                          <small>
+                            {selectedRecord.pinned
+                              ? 'Version pin takes priority.'
+                              : state.autoUpdate
+                                ? 'Global automatic updates are enabled.'
+                                : 'Enable automatic updates in Settings to activate this policy.'}
+                          </small>
+                        </span>
+                        <span
+                          className={`toggle ${selectedRecord.autoUpdate !== false ? 'on' : ''}`}
+                        >
+                          <i />
+                        </span>
+                      </button>
+                      {!selectedRecord.canRollback && (
+                        <p className="muted">
+                          Rollback becomes available after the first update retains a previous
+                          version.
+                        </p>
+                      )}
+                    </div>
+                  )}
                   <h3 className="changelog-heading">Release notes</h3>
                   <pre className="changelog">
-                    {releases[details.id]?.body ||
-                      releaseErrors[details.id] ||
-                      'Loading release details…'}
+                    {detailSourceAvailable
+                      ? detailRelease?.body ||
+                        releaseErrors[details.id] ||
+                        'Loading release details…'
+                      : 'Connect CurseForge in Settings to load release notes.'}
                   </pre>
                 </>
               )

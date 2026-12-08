@@ -1,6 +1,6 @@
 # Addon provider research
 
-Research date: December 8, 2026. Access and integration behavior must be reconfirmed before implementation. The local prototype now implements GitHub latest-release metadata and sandbox downloads. Other providers below remain potential integration paths.
+Iteration 3 uses official GitHub release APIs and a known-project CurseForge integration for ControllerForever. The other providers below are potential integration paths. Research and access status recorded December 8, 2026.
 
 ## Findings
 
@@ -8,7 +8,7 @@ There is no single unrestricted public catalog that guarantees discovery and dow
 
 | Source | Integration path | Coverage and open questions |
 | --- | --- | --- |
-| CurseForge | Apply for official API access; search projects, list compatible releases, obtain download URLs, identify via fingerprints | Approval and author distribution choices limit availability; confirm exact permitted client/backend credential model |
+| CurseForge | Official API lookup and downloads for ControllerForever, project `1715514` | Full project search returns HTTP 403 and awaits approval. Author distribution choices limit availability. Fingerprint-based adoption is unfinished. |
 | GitHub | Official release APIs and author-packaged ZIP assets | Useful first vertical slice; no authoritative universal WoW catalog, release flavor tagging varies, authentication/rate limits need handling |
 | Wago Addons | Seek documented third-party integration/access terms | Existing managers integrate it, but this does not establish permission or commercial requirements for Thumbforge |
 | WoWInterface | Investigate supported metadata/download interfaces and request terms | Existing managers support it; verify available endpoints, limits, and catalog use before implementation |
@@ -17,13 +17,17 @@ There is no single unrestricted public catalog that guarantees discovery and dow
 
 ### CurseForge
 
-The official [API documentation](https://docs.curseforge.com/rest-api/) exposes the primitives needed for a manager: project search, file metadata, file download URLs, and fingerprint matching. Use provider release identifiers and compatibility metadata rather than comparing human-readable version strings.
+The official API supports project search, file metadata, download URLs, and fingerprint matching. Thumbforge uses provider release identifiers and compatibility metadata to select packages. [CurseForge API documentation](https://docs.curseforge.com/rest-api/)
+
+ControllerForever metadata, changelogs, and archives resolve from its known project ID. The tested access returned HTTP 403 for full search. An authorized key can be connected or disconnected in **Settings → Addon sources** for the current server session, or supplied at startup through `CURSEFORGE_API_KEY`. Thumbforge does not write keys to disk, log them, or include them in the app bundle.
+
+The Node adapter invokes system `curl` with default configuration disabled and passes credentials as stdin headers. It checks HTTPS URLs and redirects against explicit API and CDN host allowlists. A downloadable file must have a valid publisher SHA-1, and the downloaded archive must match it. The adapter maps the publisher’s game-version-type metadata to WoW variants and declared patch versions to interfaces. A real installation requires an exact local build-interface match. Files with required external dependencies are blocked until dependency resolution is implemented.
 
 CurseForge's [distribution-toggle explanation](https://support.curseforge.com/support/solutions/articles/9000207877-world-of-warcraft-addons-faq-and-troubleshooting) says authors may restrict third-party access to project information and files. Thumbforge must show unavailable states honestly; an approved key is not a guarantee of catalog parity. Do not construct alternative download URLs to circumvent a missing/blocked API download.
 
 Its [API application guide](https://support.curseforge.com/support/solutions/articles/9000208346-about-the-curseforge-api-and-how-to-apply-for-a-key) describes an application form, acceptance of developer terms, and review before key issuance. The application asks about the project and anticipated usage, including author consent and impact on infrastructure and earnings.
 
-Prepare the application using the public repo, the product description below, estimated traffic once known, caching/rate-limiting design, and an explicit account of distribution permission handling. Inspect current terms and obtain approval before committing to a proxy, bundled credentials, or user-key flow. No application has been submitted and no API access is claimed.
+Prepare the application using the public repo, the product description below, estimated traffic once known, caching and rate-limit handling, and the treatment of author distribution permissions. Confirm production credential and distribution terms before shipping a desktop integration.
 
 Suggested project description:
 
@@ -39,12 +43,9 @@ Wago has an [addon catalog](https://addons.wago.io/); a publicly visible listing
 
 ## Adopted initial integration strategy
 
-1. Build a real install/update vertical slice against a small explicit set of author-published GitHub release assets, with verified flavor metadata.
-2. Maintain a curated searchable catalog of upstream GitHub projects. Each entry records author attribution, upstream links, supported variants, and reviewed release-asset selection rules. Download packages from upstream; do not mirror archives. Unknown compatibility remains unknown until verified.
-3. Investigate Wago, WoWInterface, and TukUI supported integrations and their author-permission/revenue requirements.
-4. Add search over the curated catalog, then federated search as additional providers are supported, with per-source status, attribution, and honest coverage descriptions.
-5. Measure a representative addon list per client variant; document missing sources, stale files, and blocked downloads rather than claiming universal coverage.
+1. Maintain the searchable, curated catalog of GitHub releases and the ControllerForever known-project integration. Keep author attribution, upstream links, and publisher compatibility checks. Download packages from upstream.
+2. Expand discovery to full CurseForge search once approved. Keep GitHub and any other authorized sources available with explicit source identities and availability.
+3. Investigate integration terms for Wago, WoWInterface, and TukUI. Add federated search as providers become available.
+4. Measure catalog coverage by client variant, including missing sources, stale files, and blocked downloads. Manual ZIP import remains planned for packages without a supported provider.
 
-Exact Forever provider IDs, interface/build values, and directory names remain unverified in this repository. Validate against official provider responses and real client files before encoding mappings.
-
-CurseForge must not gate initial development. If access is approved, the intended direction is to make it the primary catalog/provider, retaining GitHub and other supported sources. Its application information above is retained for reference only. This approach still uses GitHub APIs where useful; no CurseForge key is needed. Manual imports remain available for unsupported sources, without promising automatic updates.
+WoW Forever’s CurseForge game-version-type ID is `88568`. The verified macOS client was `_forever_`, build `1.60.1.71309`, which derives interface `16001`. ControllerForever 3.9.65 installed successfully on that build. [Prototype validation](proof-of-concept.md)

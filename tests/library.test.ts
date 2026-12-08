@@ -157,6 +157,20 @@ test('fresh verified game is discovered without an AddOns directory; real instal
     await library.install('bigwigs', 'forever');
     assert.equal(await fs.readFile(path.join(addons, 'Addon', 'main.lua'), 'utf8'), 'payload 1');
     assert.equal((await library.state()).installed[0].targetPath, await fs.realpath(game));
+    await library.setAuto(true);
+    await library.setAddonAuto('bigwigs', 'forever', false);
+    version = 2;
+    await library.install('bigwigs', 'forever', true);
+    assert.equal(await fs.readFile(path.join(addons, 'Addon', 'main.lua'), 'utf8'), 'payload 1');
+    await library.setAddonAuto('bigwigs', 'forever', true);
+    await library.setAuto(false);
+    await fs.rename(path.join(game, 'Interface'), path.join(game, 'Interface-held'));
+    assert.equal(
+      (await library.state()).installed.find((i) => i.projectId === 'bigwigs')?.health?.status,
+      'modified',
+    );
+    await assert.rejects(() => fs.access(path.join(game, 'Interface')));
+    await fs.rename(path.join(game, 'Interface-held'), path.join(game, 'Interface'));
     await fs.writeFile(path.join(addons, 'Addon', 'main.lua'), 'local edit');
     version = 2;
     await assert.rejects(() => library.install('bigwigs', 'forever'), /changed outside/);
@@ -195,7 +209,12 @@ test('fresh verified game is discovered without an AddOns directory; real instal
     );
     await library.install('bigwigs', 'forever');
     assert.equal(await fs.readFile(path.join(addons, 'Addon', 'main.lua'), 'utf8'), 'payload 2');
+    await library.setAddonAuto('bigwigs', 'forever', false);
     await library.rollback('bigwigs', 'forever');
+    assert.equal(
+      (await library.state()).installed.find((i) => i.projectId === 'bigwigs')?.autoUpdate,
+      false,
+    );
     assert.equal(await fs.readFile(path.join(addons, 'Addon', 'main.lua'), 'utf8'), 'payload 1');
     assert.equal((await library.state()).installed[0].pinned, true);
     await fs.mkdir(path.join(addons, 'Unrelated'));
@@ -207,6 +226,11 @@ test('fresh verified game is discovered without an AddOns directory; real instal
     assert.equal((await fs.readdir(addons)).includes('Addon_Options'), false);
     await library.initialize();
     assert.equal((await library.state()).targets.forever, await fs.realpath(game));
+    assert.ok((await library.state()).activity.length > 0);
+    assert.equal(
+      (await library.state()).installed.some((i) => i.projectId === 'bigwigs'),
+      false,
+    );
   } finally {
     await configureTarget('forever', null);
     globalThis.fetch = oldFetch;

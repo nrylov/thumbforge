@@ -6,6 +6,8 @@ Handheld users on SteamOS and other Linux gaming distributions, Windows handheld
 
 The initial parity target is discovery, install, import, update, uninstall, release-channel selection, version pinning, dependencies, changelogs, and automatic update settings for WoW addons. Cloud sync, modpacks, social features, advertising integrations, and support for other games require separate scope decisions.
 
+Iteration 3 covers a curated GitHub and CurseForge catalog and core management flows. Full CurseForge search, automatic dependency resolution, beta and alpha release channels, manual ZIP import, and unmanaged-addon adoption remain open. Native packaging and physical controller validation are also pending. [Prototype scope](proof-of-concept.md)
+
 Use one game-version dropdown to switch the visible addon list and compatible discovery results, like CurseForge. “Separate libraries” means separate installation state behind this shared selector, not separate apps or windows.
 
 ## Main screens
@@ -36,7 +38,7 @@ Visual direction: restrained dark surfaces, clear typography, a single accent, c
 
 Use bounded platform-specific discovery before optional user-selected deep scans. Include Battle.net locations, custom roots, Steam libraries, Proton compatdata, Lutris/Bottles/Wine prefixes, external drives, and macOS installations. Deduplicate canonical paths and report inaccessible paths without requiring administrator privileges.
 
-Treat each install/client variant independently. Read local metadata and provider version metadata; do not infer compatibility from display name alone. Forever mappings and exact directory/build identifiers must be verified against real installations and provider responses before implementation; no numeric identifiers are assumed here.
+Treat each install and client variant independently. Use local build metadata and publisher release metadata to verify compatibility. The prototype has validated the mapping for macOS WoW Forever `1.60.1.71309`. Additional builds and platforms require their own validation.
 
 Scan TOC metadata as data, never execute Lua. Group package folders, embedded libraries, and dependencies correctly. Match through provider identifiers/fingerprints where supported; ambiguous or modified addons remain unmanaged until the user reviews them.
 
@@ -54,3 +56,5 @@ Scan TOC metadata as data, never execute Lua. Group package folders, embedded li
 ## Release acceptance
 
 On a Windows handheld and Steam Deck in Gaming Mode, a player can discover/select an installation, adopt an existing addon, search a live provider, install a compatible package, update one/all, opt into updates, inspect failure details, roll back, and uninstall using only a controller. Repeat core flows with keyboard/mouse. Confirm no settings loss after interrupted writes, game-running deferral, and suspend/resume.
+
+The first Windows handheld test target is the ROG Xbox Ally X, following macOS UI and core validation.

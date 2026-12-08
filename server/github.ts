@@ -1,5 +1,8 @@
 import type { Release } from '../src/model.ts';
 const cache = new Map<string, { expires: number; release: Release }>();
+export function clearGithubCache(repo: string) {
+  cache.delete(repo);
+}
 export async function limitedFetch(url: string, limit: number): Promise<Uint8Array> {
   const u = new URL(url);
   if (u.protocol !== 'https:' || !['api.github.com', 'github.com'].includes(u.hostname))

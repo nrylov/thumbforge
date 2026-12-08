@@ -7,3 +7,5 @@ target/
 !.env.example
 *.log
 .thumbforge/
+
+.codex-attachments/

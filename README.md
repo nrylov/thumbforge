@@ -4,11 +4,11 @@
 
 [Project website](https://nrylov.github.io/thumbforge/)
 
-A controller-first addon manager for handhelds and desktops, starting with World of Warcraft. This repository now contains a **runnable local proof of concept**, built with React/TypeScript and a loopback-only Node server. It uses live GitHub releases and makes no CurseForge API requests.
+A controller-first addon manager for handhelds and desktops, starting with World of Warcraft. Iteration 3 is a **runnable local proof of concept**, built with React/TypeScript and a loopback-only Node server. Its curated catalog uses live GitHub releases and supports ControllerForever through CurseForge.
 
 ## Run the prototype
 
-Requires Node.js 22 or newer and npm.
+Requires Node.js 22 or newer and npm. The CurseForge integration also requires system `curl`.
 
 ```sh
 npm ci
@@ -25,23 +25,26 @@ npm start      # Serve the built frontend and local API
 
 Do not expose this development server to a network. It is a local app prototype, not a hosted service.
 
+To install ControllerForever, open **Settings → Addon sources**, enter an authorized CurseForge API key, and choose **Connect for this session**. You can also provide `CURSEFORGE_API_KEY` in the server environment at startup. **Disconnect** clears the active connection. Thumbforge keeps the key in backend memory and never saves it to disk. GitHub releases work without a key.
+
 ## What works today
 
-- One dropdown switches between WoW Forever, Retail, Classic Era, and Mists Classic, with a separate sandbox addon list for each.
-- Search/filter a curated catalog of BigWigs, WeakAuras, and AdvancedInterfaceOptions. Fetch actual latest GitHub releases and select files only when publisher `release.json` metadata declares the selected variant.
+- One dropdown switches between WoW Forever, Retail, Classic Era, and Mists Classic, with separate managed libraries and sandbox destinations.
+- Discover features ControllerForever (CurseForge project `1715514`) alongside BigWigs, WeakAuras, and AdvancedInterfaceOptions from GitHub. Search, filter by source or category, sort the collection, and refresh release information without waiting for the metadata cache to expire.
 - Automatically discover common local WoW roots and select a Battle.net-verified installation. Fresh installations without an `AddOns` folder are supported.
 - Install real addon packages directly into the selected client’s `Interface/AddOns` folder. Unselected client variants retain an isolated sandbox.
-- Install, update one/all, pin/unpin, remove, and restore a retained previous version. Rolling back pins that version. Game writes require WoW to be closed, use publisher-declared interface/build compatibility, and reject unmanaged folder conflicts or local modifications.
-- Opt into update checks approximately every 15 minutes while the tab is open, subject to browser timer throttling. Pinned packages are skipped.
+- Install, update one/all, pin/unpin, remove, and restore a retained previous version. The library shows installed versions and flags locally modified files. Rollback is disabled when no previous version is retained or files are modified. Rolling back pins the restored version. Game writes require WoW to be closed and an exact publisher-declared interface match, and reject unmanaged folder conflicts or local modifications.
+- Opt into automatic updates globally and exclude individual addons. Checks run approximately every 15 minutes while the tab is open, subject to browser timer throttling, and skip pinned addons.
 - Scan a supplied local folder for WoW installation candidates and read addon TOC metadata. Scanning is read-only. Selecting a verified installation creates `Interface/AddOns` if needed; existing unmanaged addons are never replaced automatically.
 - Navigate with keyboard, pointer, or experimental standard-mapped browser gamepads. On-screen keyboards support search and path entry.
-- Preserve selected game destinations, managed packages, pins, and auto-update preference across restarts. Activity history is session-only.
+- Preserve selected destinations, managed packages, pins, and update preferences across restarts. Activity retains the latest 100 entries on disk.
+- ControllerForever 3.9.65 and BigWigs were installed into macOS WoW Forever 1.60.1.71309. In-game loading is unverified. The ControllerForever details explain how to enable WoW Forever’s built-in Gamepad UI and link to the author’s setup instructions.
 
-See [prototype scope and validation](docs/proof-of-concept.md) for limits and testing details. Native installers, dependency resolution, manual ZIP import, unmanaged-addon adoption, exhaustive installation discovery, and native controller support are not implemented yet.
+Native packaging and physical controller testing, full CurseForge search, automatic dependency resolution, beta and alpha release channels, manual ZIP import, and unmanaged-addon adoption remain unfinished. [Prototype scope and validation](docs/proof-of-concept.md)
 
 ## Provider direction
 
-GitHub releases and a curated searchable catalog let development proceed without CurseForge approval. **If approved, CurseForge is intended to become the primary catalog/provider**, with GitHub and other authorized sources available alongside it. Provider identities stay explicit; adding a provider must not silently replace an existing addon’s source. The implementation has a provider interface; only GitHub is active today.
+GitHub and CurseForge are active for their curated entries. The CurseForge adapter uses an official known-project lookup and blocks releases that declare required external dependencies. Full CurseForge catalog search returns HTTP 403 with the prototype’s access. With approved search access, CurseForge is intended to become the primary catalog provider alongside GitHub and other authorized sources. Provider identities stay explicit so an addon’s source cannot change silently.
 
 Catalog coverage depends on provider access and author distribution permissions. CurseForge-exclusive addons may require manual downloads and may not support automatic updates. “All addons” is a long-term discovery goal, not a promise of universal download access.
 
@@ -49,7 +52,7 @@ Catalog coverage depends on provider access and author distribution permissions.
 
 Comfortable controller navigation, readable handheld layouts, automatic installation discovery, compatible downloads, individual/bulk updates, opt-in automation, backups, dependencies, and safe adoption of existing addons. Support Windows and Linux first, then validate macOS and additional architectures independently. Feature parity initially refers to WoW addon management, not every game or service in CurseForge.
 
-The longer-term desktop proposal is a Rust core with a Tauri shell. This Node/browser prototype lets us validate UI and package behavior before committing to the native stack. Steam Deck Gaming Mode and real controller hardware still need testing.
+The longer-term desktop proposal is a Rust core with a Tauri shell. The current UI and core validation runs on macOS. Windows controller and installation testing on the ROG Xbox Ally X follows, with Steam Deck Gaming Mode still to be validated.
 
 ## Project documents
 

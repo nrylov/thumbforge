@@ -4,8 +4,7 @@ import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import type { Variant, Installed, AppState, Installation } from '../src/model.ts';
 import { catalog } from './catalog.ts';
-import { limitedFetch } from './github.ts';
-import { latestRelease } from './providers.ts';
+import { latestRelease, downloadAsset } from './providers.ts';
 import { compatibleAsset, parseToc, safeArchive } from './core.ts';
 import {
   targets,
@@ -15,12 +14,14 @@ import {
   pinManaged,
   removeManaged,
   rollbackManaged,
+  setManagedAuto,
 } from './managed.ts';
 import { gameBuild } from './game.ts';
 export { configureTarget } from './managed.ts';
 export const dataRoot = path.resolve(process.env.THUMBFORGE_DATA_DIR || '.thumbforge');
 let activity: AppState['activity'] = [];
 let autoUpdate = false;
+let activityWrite = Promise.resolve();
 const root = (v: Variant, id: string) => path.join(dataRoot, 'sandbox', v, id);
 async function exists(p: string) {
   try {
@@ -39,6 +40,13 @@ async function atomicJSON(p: string, value: unknown) {
 export async function initialize() {
   await fs.mkdir(dataRoot, { recursive: true });
   await initializeManaged();
+  await activityWrite;
+  try {
+    const saved = JSON.parse(await fs.readFile(path.join(dataRoot, 'activity.json'), 'utf8'));
+    if (Array.isArray(saved)) activity = saved.slice(0, 100);
+  } catch (e: any) {
+    if (e.code !== 'ENOENT') throw e;
+  }
   try {
     const settings = JSON.parse(await fs.readFile(path.join(dataRoot, 'settings.json'), 'utf8'));
     autoUpdate = settings.autoUpdate === true;
@@ -58,14 +66,16 @@ export async function initialize() {
     }
 }
 export async function state(): Promise<AppState> {
+  await activityWrite;
   const installed: Installed[] = [];
   for (const v of ['forever', 'retail', 'classic', 'mists'] as Variant[])
     for (const c of catalog) {
       if (targets[v]) continue;
       try {
-        installed.push(
-          JSON.parse(await fs.readFile(path.join(root(v, c.id), 'manifest.json'), 'utf8')),
+        const record = JSON.parse(
+          await fs.readFile(path.join(root(v, c.id), 'manifest.json'), 'utf8'),
         );
+        installed.push({ ...record, canRollback: await exists(root(v, c.id) + '.previous') });
       } catch (e: any) {
         if (e.code !== 'ENOENT') throw e;
       }
@@ -78,12 +88,28 @@ export function log(message: string, kind: AppState['activity'][number]['kind'] 
     { id: randomUUID(), date: new Date().toISOString(), message, kind },
     ...activity,
   ].slice(0, 100);
+  const snapshot = [...activity];
+  activityWrite = activityWrite
+    .then(() => atomicJSON(path.join(dataRoot, 'activity.json'), snapshot))
+    .catch(() => {});
 }
 export async function setAuto(value: boolean) {
   autoUpdate = value;
   await atomicJSON(path.join(dataRoot, 'settings.json'), { autoUpdate });
 }
-export async function install(id: string, v: Variant) {
+export async function install(id: string, v: Variant, automatic = false) {
+  if (automatic) {
+    const record = (await state()).installed.find((i) => i.projectId === id && i.variant === v);
+    if (
+      !autoUpdate ||
+      !record ||
+      record.pinned ||
+      record.autoUpdate === false ||
+      record.health?.status === 'modified'
+    )
+      return;
+  }
+
   if (targets[v]) {
     await installManaged(id, v);
     log(`${id} installed/updated in ${targets[v]}/Interface/AddOns.`, 'success');
@@ -97,8 +123,14 @@ export async function install(id: string, v: Variant) {
     asset = compatibleAsset(release, v);
   if (!asset)
     throw new Error('This release does not declare compatibility with the selected WoW version.');
+  if (release.requiredDependencies?.length)
+    throw new Error(
+      'This release requires additional CurseForge dependencies: ' +
+        release.requiredDependencies.join(', ') +
+        '. Automatic dependency resolution is not yet available.',
+    );
   if (current?.releaseId === release.id && current.assetName === asset.name) return;
-  const files = safeArchive(await limitedFetch(asset.browser_download_url, 30 * 1024 * 1024));
+  const files = safeArchive(await downloadAsset(c.provider, asset));
   const dest = root(v, id),
     staging = `${dest}.stage-${randomUUID()}`,
     backup = `${dest}.previous`,
@@ -130,6 +162,7 @@ export async function install(id: string, v: Variant) {
       ],
       installedAt: new Date().toISOString(),
       pinned: false,
+      autoUpdate: current?.autoUpdate,
     };
     await atomicJSON(path.join(staging, 'manifest.json'), manifest);
     await fs.writeFile(journal, 'replace');
@@ -181,7 +214,12 @@ export async function rollback(id: string, v: Variant) {
   // Keep the recovery backup intact until its replacement has committed.
   await fs.cp(backup, staging, { recursive: true });
   const manifest = JSON.parse(await fs.readFile(path.join(staging, 'manifest.json'), 'utf8'));
-  await atomicJSON(path.join(staging, 'manifest.json'), { ...manifest, pinned: true });
+  const current = JSON.parse(await fs.readFile(path.join(dest, 'manifest.json'), 'utf8'));
+  await atomicJSON(path.join(staging, 'manifest.json'), {
+    ...manifest,
+    autoUpdate: current.autoUpdate,
+    pinned: true,
+  });
   const previousCurrent = `${dest}.rollback-current`;
   await fs.writeFile(`${dest}.pending`, 'rollback');
   await fs.rename(dest, previousCurrent);
@@ -282,4 +320,11 @@ export function suggestedRoots() {
       path.join(os.homedir(), '.wine', 'drive_c', 'Program Files (x86)', 'World of Warcraft'),
     ]),
   ];
+}
+
+export async function setAddonAuto(id: string, v: Variant, value: boolean) {
+  if (targets[v]) return setManagedAuto(id, v, value);
+  const file = path.join(root(v, id), 'manifest.json'),
+    record = JSON.parse(await fs.readFile(file, 'utf8'));
+  await atomicJSON(file, { ...record, autoUpdate: value });
 }

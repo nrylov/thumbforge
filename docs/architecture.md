@@ -2,7 +2,7 @@
 
 Status: long-term proposal; prove controller reliability before committing to the desktop shell.
 
-The current [local proof of concept](proof-of-concept.md) uses React/TypeScript plus a loopback-only Node server. It implements a GitHub provider interface, publisher-metadata compatibility checks, read-only scans, verified Battle.net installation selection, and sandbox/real AddOns folder package management with hash-based modification checks and recovery. Rust, Tauri, SQLite, native input, and real-game transactions below remain proposed.
+The local proof of concept uses React/TypeScript plus a loopback-only Node server. It implements GitHub and known-project CurseForge adapters, publisher compatibility checks, read-only scans, verified Battle.net installation selection, and sandbox and real AddOns transactions with hash-based modification checks and recovery journals. It also persists destination preferences, per-addon update policy, and the latest 100 activity entries. Rust, Tauri, SQLite, and native input are desktop proposals. [Prototype scope](proof-of-concept.md)
 
 ## Stack
 
@@ -39,13 +39,13 @@ Validate canonical paths before writes and guard against path races. Track owner
 
 ## Initial catalog
 
-Start with reviewed catalog metadata in version control: stable catalog identity, GitHub owner/repository, author credit and links, supported client variants, and release-asset matching rules. Do not treat the catalog as proof that a newly published release is compatible; validate each selected asset. Keep downloads upstream and cache metadata with rate-limit-aware refreshes. No CurseForge backend or credentials are required for the initial release.
+Keep stable catalog identities, provider project IDs, author credit, and upstream links in version control. Iteration 3 uses three GitHub projects and ControllerForever, CurseForge project `1715514`. Validate each selected asset using publisher metadata. Real installs require an exact match with the interface derived from the local build. Keep downloads upstream and cache release metadata in memory for 15 minutes, with an explicit manual refresh.
 
 ## Provider access and secrets
 
 Adapters enforce rate limits, retries with jitter/Retry-After, caching, and provider-specific permissions. No scraping or guessed CDN URLs to bypass restrictions. Downloads go directly to approved URLs where permitted; validate schemes and redirects. Keep remote HTML away from privileged shell APIs.
 
-An embedded desktop API key cannot be kept secret. Decide credential architecture only after provider approval: an authorized rate-limited backend may be needed; user-supplied keys are an option only when explicitly permitted. Do not commit keys, place them in frontend bundles, or log them. A backend adds hosting, privacy, abuse, and operational costs and is not assumed to exist.
+For the prototype, a user connects an authorized CurseForge key in Settings for the server session or supplies `CURSEFORGE_API_KEY` in the server environment at startup. The local backend keeps the key in memory and passes it through system `curl` stdin headers. It checks HTTPS hosts on requests and redirects and requires a matching publisher SHA-1 checksum on downloads. Credentials stay out of files, frontend bundles, and logs. Full catalog search currently returns HTTP 403. Confirm the approved credential model before distribution. A hosted backend would add privacy, abuse prevention, and operating costs.
 
 ## Target matrix
 
@@ -56,6 +56,8 @@ An embedded desktop API key cannot be kept secret. Decide credential architectur
 | macOS arm64/x86_64 | Follow-up | Native/universal packaging, WoW discovery, controller, signing/notarization |
 | Linux arm64 | Follow-up | Native build plus real-device runtime and dependency validation |
 | Windows arm64 | Follow-up | Toolchain/webview/input support and real-device runtime |
+
+The prototype’s first live install target is macOS WoW Forever. Windows hardware validation on the ROG Xbox Ally X follows macOS UI and core validation.
 
 App CPU support does not imply that WoW runs natively on that CPU. Do not advertise untested architectures. Consider AppImage and distro packages first; evaluate Flatpak separately because sandboxed access to external games, Wine prefixes, and input devices affects UX.
 

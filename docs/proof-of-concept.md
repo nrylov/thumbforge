@@ -1,14 +1,14 @@
-# Local proof of concept · iteration 2
+# Local proof of concept · iteration 3
 
 ## Purpose
 
-Exercise a real controller-oriented UI and one live addon source without waiting for CurseForge access. This is a local React/TypeScript application backed by a Node HTTP server. It supports installation into real WoW addon folders on a selected, verified local installation. It is not yet a Tauri desktop application or a public web service.
+Exercise controller-oriented navigation and real WoW addon management using a curated collection from GitHub and CurseForge. The proof of concept runs in the browser, with React/TypeScript and a loopback-only Node server. It can install addons into a selected, verified local WoW installation.
 
-Use `npm ci && npm run dev`, then visit http://127.0.0.1:4173. The exact host is intentional: host/origin validation protects local filesystem APIs from cross-origin requests and DNS rebinding. API calls additionally require a per-process session token. No user authentication, GitHub login, or provider key is needed. GitHub's unauthenticated limits apply; release metadata is cached in memory for 15 minutes.
+Use `npm ci && npm run dev`, then visit `http://127.0.0.1:4173`. Host and origin checks protect local filesystem APIs from cross-origin requests and DNS rebinding. Local API calls also require a per-process session token. GitHub uses its unauthenticated rate limits. For CurseForge, system `curl` and an authorized API key are required. Go to **Settings → Addon sources → Connect for this session**, or set `CURSEFORGE_API_KEY` in the server environment at startup. **Disconnect** clears the active key and cache. Thumbforge keeps credentials in backend memory and never saves them to disk or returns them to the browser.
 
 ## Interface and controls
 
-Discover, My addons, Activity, and Settings share one WoW version dropdown. Selection controls the displayed library, compatibility checks, and target sandbox. No separate windows are required.
+Discover, My addons, Activity, and Settings share one WoW version dropdown. Selection controls the displayed library, compatibility checks, and real or sandbox destination. Search, source and category filters, sorting by recommendation, name or release date, and a cache-bypassing refresh are available in the addon views. My addons shows installed versions and flags local modifications. Addon details show the available release, rollback availability, and a per-addon automatic-update switch.
 
 | Input | Behavior |
 | --- | --- |
@@ -26,13 +26,13 @@ Gamepad support uses the browser's standard mapping. Some controllers require pr
 
 ## Live data and compatibility
 
-The curated catalog is in `server/catalog.ts`. The active provider implements `AddonProvider` in `server/providers.ts`. The provider returns normalized release information; compatibility selection is shared between client and server. Server-side validation is authoritative for installation.
+The curated catalog is in `server/catalog.ts`. The GitHub and CurseForge adapters implement `AddonProvider` from `server/providers.ts`. Both return normalized release information. The client displays compatibility and the server enforces it on installation. Release metadata is cached in memory for 15 minutes. Refresh bypasses that cache.
 
-Latest releases are fetched from GitHub's official API. `release.json`, if supplied by the author as a release asset, maps package filenames to supported flavors. Missing metadata or a missing flavor disables installation rather than treating a generic ZIP as Retail. This initial version checks the latest stable upstream release only: it does not search older releases for another variant. Real destinations additionally check the interface version derived from the installed Battle.net build.
+GitHub latest releases come from the official API. Author-supplied `release.json` assets map package filenames to client flavors. The CurseForge adapter retrieves ControllerForever by known project ID `1715514` and selects the latest available stable file from the returned list. It maps publisher game-version-type metadata and version numbers to client flavors and interfaces. Missing compatibility metadata blocks installation. Real destinations require the exact interface version derived from the installed Battle.net build. The prototype checks the selected latest stable release and does not search older releases for a flavor match.
 
-BigWigs, WeakAuras, and AdvancedInterfaceOptions are initial discovery entries, not an endorsement or guarantee of support for every variant. Available versions change upstream. No addon archives are mirrored or committed to this repo. Remote release notes are rendered as text, never executable HTML.
+ControllerForever is featured in Discover. Its details link to the author’s project and prompt the user to enable WoW Forever’s built-in Gamepad UI. BigWigs, WeakAuras, and AdvancedInterfaceOptions are also in the starter collection. Compatibility and availability depend on upstream releases. Addon archives stay upstream and remote release notes render as text.
 
-CurseForge is a planned primary provider if API access is approved. There is no working CurseForge adapter, key, scraper, or fallback CDN guessing.
+Full CurseForge search returns HTTP 403 with the current access and is pending approval. Known-project metadata and downloads work through authorized API requests. The adapter passes credentials to system `curl` through stdin headers, checks HTTPS redirect destinations against an allowlist, and requires a matching publisher SHA-1 checksum for downloads. Required external dependencies declared by CurseForge are shown in the details and block installation or update. [Provider details](providers.md)
 
 ## Real WoW installations
 
@@ -44,7 +44,7 @@ Real installs extract the package’s top-level addon folders into `Interface/Ad
 
 Each real operation stages new folders on the game filesystem and journals a multi-folder replacement. Previous game folders are moved into the transaction area; the prior package remains in app storage for rollback. Failure recovery restores game folders and package state. Startup replays unfinished replacements. This is crash recovery, not a guarantee of durability against power loss or all filesystem faults. Run one server per data directory. Dependency resolution and ownership of shared folders across independently packaged addons remain future work; existing conflicting folders are rejected.
 
-Automatic checks apply to selected destinations, including real game targets. They remain opt-in, skip pinned packages, and defer writes through the same game-process guard. No automatic updates are enabled merely by selecting a game.
+Automatic checks apply to selected destinations, including real game targets. They require global opt-in, honor per-addon opt-outs and pins, and defer writes through the same game-process guard.
 
 ## Sandbox and recovery
 
@@ -54,9 +54,9 @@ Packages are size-bounded, inspected for unsafe paths/symlinks/encryption/case c
 
 Run only one server process per data directory. Sandboxes isolate projects, so actual shared-folder ownership and dependency conflicts in a real WoW installation are not solved yet. No downloaded Lua is executed by Thumbforge.
 
-Pins prevent updates. Update-all returns per-project failures without stopping subsequent eligible updates. Automatic checks use the same update path, skip pinned packages, and run across sandbox variants while the tab remains open. Browser timer throttling can delay checks. There is no background daemon or scheduled closed-app task. Game-process detection now protects real target operations.
+Pins prevent updates. Update-all returns per-project failures without stopping subsequent eligible updates. Automatic checks use the same update path and run approximately every 15 minutes across variants while the tab remains open. Browser timer throttling can delay checks.
 
-Removal deletes the selected sandbox package and its backup. Rollback requires a previous package created by an update; a first-time install has no previous version. Installed packages/settings persist; release cache, scan results, and activity history do not.
+Removal deletes the selected sandbox package and its backup. Rollback is disabled until an update leaves a retained previous package, and when managed files are flagged as modified. Installed packages, settings, and the latest 100 activity entries persist. Release cache and scan results are rebuilt after restart.
 
 ## Local scanning
 
@@ -71,14 +71,14 @@ TOC files are parsed as text. Up to 500 immediate addon directories per candidat
 - Archive tests for traversal, Windows path hazards, duplicate paths, executables, symlinks, invalid layouts, and declared expansion limits.
 - Temporary-filesystem integration checks for read-only discovery and sandbox lifecycle, plus real-directory install/update/removal, multi-folder rollback, unmanaged conflicts, local edits, symlink rejection, and recovery after an injected replacement and recovery interruption.
 - Live GitHub metadata and sandbox archive download through the local UI.
-- Live BigWigs install through the UI into a fresh macOS WoW Forever installation; extracted addon TOCs verified on disk. In-game loading has not been tested.
+- Live BigWigs install through the UI into a fresh macOS WoW Forever installation, with extracted addon TOCs verified on disk. The UI also downloaded and verified ControllerForever 3.9.65 from CurseForge and installed it alongside BigWigs on WoW Forever 1.60.1.71309. In-game loading is unverified.
 - Browser checks for version switching, pinning, keyboard/modal navigation, and search.
 
-Native Windows/Linux/macOS packaging, physical controller input, and Steam Deck runtime behavior are unverified. The browser interface can be inspected at handheld dimensions, but that does not replace real hardware testing.
+Native packaging, physical controller input, and Steam Deck runtime behavior remain unverified. After macOS UI and core validation, the next hardware target is the ROG Xbox Ally X on Windows.
 
 ## Next iteration
 
-1. Replace the browser gamepad spike with a validated native input path; prove controller-only text/folder input and Steam Input behavior on handhelds.
-2. Expand installation/build mapping, dependencies, safe adoption, and multi-provider folder ownership. Real writes are now available with conflict and modification checks.
-3. Expand the curated catalog and release history handling, preserving explicit compatibility rules.
-4. Add CurseForge as the primary discovery provider when approved, preserving source attribution and author distribution settings.
+1. Validate controller-only text and folder input on the ROG Xbox Ally X and Steam Deck, then decide the native input and packaging path.
+2. Expand installation and build mapping, automatic dependency resolution, unmanaged-addon adoption, and shared-folder ownership checks.
+3. Expand the curated catalog, add beta and alpha release channels, and implement manual ZIP import with compatibility checks.
+4. Add full CurseForge catalog discovery after approval, preserving source attribution and author distribution settings.
