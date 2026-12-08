@@ -29,14 +29,15 @@ Do not expose this development server to a network. It is a local app prototype,
 
 - One dropdown switches between WoW Forever, Retail, Classic Era, and Mists Classic, with a separate sandbox addon list for each.
 - Search/filter a curated catalog of BigWigs, WeakAuras, and AdvancedInterfaceOptions. Fetch actual latest GitHub releases and select files only when publisher `release.json` metadata declares the selected variant.
-- Download and extract real addon ZIPs into `.thumbforge/sandbox/` **instead of your game**. Packages are isolated per project and variant.
-- Install, update one/all, pin/unpin, remove, and restore a retained previous sandbox version. Rolling back pins that version.
+- Automatically discover common local WoW roots and select a Battle.net-verified installation. Fresh installations without an `AddOns` folder are supported.
+- Install real addon packages directly into the selected client’s `Interface/AddOns` folder. Unselected client variants retain an isolated sandbox.
+- Install, update one/all, pin/unpin, remove, and restore a retained previous version. Rolling back pins that version. Game writes require WoW to be closed, use publisher-declared interface/build compatibility, and reject unmanaged folder conflicts or local modifications.
 - Opt into update checks approximately every 15 minutes while the tab is open, subject to browser timer throttling. Pinned packages are skipped.
-- Scan a supplied local folder for WoW installation candidates and read addon TOC metadata. Scans never modify game files; existing addons remain unmanaged.
+- Scan a supplied local folder for WoW installation candidates and read addon TOC metadata. Scanning is read-only. Selecting a verified installation creates `Interface/AddOns` if needed; existing unmanaged addons are never replaced automatically.
 - Navigate with keyboard, pointer, or experimental standard-mapped browser gamepads. On-screen keyboards support search and path entry.
-- Preserve installed sandbox packages, pins, and auto-update preference across restarts. Activity history is session-only.
+- Preserve selected game destinations, managed packages, pins, and auto-update preference across restarts. Activity history is session-only.
 
-See [prototype scope and validation](docs/proof-of-concept.md) for limits and testing details. Native installers, actual game-folder writes, dependency resolution, manual ZIP import, full installation discovery, and native controller support are not implemented yet.
+See [prototype scope and validation](docs/proof-of-concept.md) for limits and testing details. Native installers, dependency resolution, manual ZIP import, unmanaged-addon adoption, exhaustive installation discovery, and native controller support are not implemented yet.
 
 ## Provider direction
 

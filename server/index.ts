@@ -17,6 +17,7 @@ import {
   setAuto,
   log,
   dataRoot,
+  configureTarget,
 } from './library.ts';
 import { variants, type Variant } from '../src/model.ts';
 const port = Number(process.env.PORT || 4173),
@@ -88,6 +89,26 @@ const server = http.createServer(async (req, res) => {
         json(200, await serialize(state));
         return;
       }
+      if (req.method === 'GET' && url.pathname === '/api/installations') {
+        const selected = (await state()).targets;
+        const roots = [...new Set([...Object.values(selected), ...suggestedRoots()])];
+        const found = await Promise.all(
+          roots.map(async (root) => {
+            try {
+              return await scan(root!);
+            } catch {
+              return { installations: [], warnings: [] };
+            }
+          }),
+        );
+        json(200, {
+          installations: [
+            ...new Map(found.flatMap((r) => r.installations).map((i) => [i.path, i])).values(),
+          ],
+          warnings: found.flatMap((r) => r.warnings),
+        });
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/api/roots') {
         json(200, { roots: suggestedRoots(), sandbox: dataRoot });
         return;
@@ -108,6 +129,16 @@ const server = http.createServer(async (req, res) => {
         if (url.pathname === '/api/scan') {
           if (typeof body.path !== 'string') throw new Error('Folder path is required.');
           json(200, await scan(body.path));
+          return;
+        }
+        if (url.pathname === '/api/target') {
+          if (
+            !variants.some((v) => v.id === body.variant) ||
+            (body.path !== null && typeof body.path !== 'string')
+          )
+            throw new Error('Invalid installation selection.');
+          await serialize(() => configureTarget(body.variant, body.path));
+          json(200, await state());
           return;
         }
         if (url.pathname === '/api/settings') {
@@ -170,6 +201,6 @@ const server = http.createServer(async (req, res) => {
 });
 server.listen(port, '127.0.0.1', () =>
   console.log(
-    `Thumbforge: http://${host}\nSandbox: ${dataRoot}\nLocal game scans are read-only. Installs write to the sandbox only.`,
+    `Thumbforge: http://${host}\nSandbox: ${dataRoot}\nSelected game installations support real addon writes; unselected versions use the sandbox.`,
   ),
 );

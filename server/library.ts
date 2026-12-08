@@ -7,6 +7,17 @@ import { catalog } from './catalog.ts';
 import { limitedFetch } from './github.ts';
 import { latestRelease } from './providers.ts';
 import { compatibleAsset, parseToc, safeArchive } from './core.ts';
+import {
+  targets,
+  initializeManaged,
+  managedRecords,
+  installManaged,
+  pinManaged,
+  removeManaged,
+  rollbackManaged,
+} from './managed.ts';
+import { gameBuild } from './game.ts';
+export { configureTarget } from './managed.ts';
 export const dataRoot = path.resolve(process.env.THUMBFORGE_DATA_DIR || '.thumbforge');
 let activity: AppState['activity'] = [];
 let autoUpdate = false;
@@ -27,6 +38,7 @@ async function atomicJSON(p: string, value: unknown) {
 }
 export async function initialize() {
   await fs.mkdir(dataRoot, { recursive: true });
+  await initializeManaged();
   try {
     const settings = JSON.parse(await fs.readFile(path.join(dataRoot, 'settings.json'), 'utf8'));
     autoUpdate = settings.autoUpdate === true;
@@ -49,6 +61,7 @@ export async function state(): Promise<AppState> {
   const installed: Installed[] = [];
   for (const v of ['forever', 'retail', 'classic', 'mists'] as Variant[])
     for (const c of catalog) {
+      if (targets[v]) continue;
       try {
         installed.push(
           JSON.parse(await fs.readFile(path.join(root(v, c.id), 'manifest.json'), 'utf8')),
@@ -57,7 +70,8 @@ export async function state(): Promise<AppState> {
         if (e.code !== 'ENOENT') throw e;
       }
     }
-  return { installed, autoUpdate, activity };
+  for (const v of Object.keys(targets) as Variant[]) installed.push(...(await managedRecords(v)));
+  return { installed, autoUpdate, activity, targets: { ...targets } };
 }
 export function log(message: string, kind: AppState['activity'][number]['kind'] = 'info') {
   activity = [
@@ -70,6 +84,11 @@ export async function setAuto(value: boolean) {
   await atomicJSON(path.join(dataRoot, 'settings.json'), { autoUpdate });
 }
 export async function install(id: string, v: Variant) {
+  if (targets[v]) {
+    await installManaged(id, v);
+    log(`${id} installed/updated in ${targets[v]}/Interface/AddOns.`, 'success');
+    return;
+  }
   const c = catalog.find((c) => c.id === id);
   if (!c) throw new Error('Unknown catalog project.');
   const current = (await state()).installed.find((i) => i.projectId === id && i.variant === v);
@@ -134,16 +153,27 @@ export async function install(id: string, v: Variant) {
   }
 }
 export async function pin(id: string, v: Variant, value: boolean) {
+  if (targets[v]) return pinManaged(id, v, value);
   const file = path.join(root(v, id), 'manifest.json');
   const data = JSON.parse(await fs.readFile(file, 'utf8'));
   await atomicJSON(file, { ...data, pinned: value });
 }
 export async function remove(id: string, v: Variant) {
+  if (targets[v]) {
+    await removeManaged(id, v);
+    log(`${id} removed from ${targets[v]}/Interface/AddOns.`, 'success');
+    return;
+  }
   await fs.rm(root(v, id), { recursive: true, force: true });
   await fs.rm(`${root(v, id)}.previous`, { recursive: true, force: true });
   log(`Removed ${id} from the ${v} sandbox.`, 'success');
 }
 export async function rollback(id: string, v: Variant) {
+  if (targets[v]) {
+    await rollbackManaged(id, v);
+    log(`${id} restored and pinned.`, 'success');
+    return;
+  }
   const dest = root(v, id),
     backup = `${dest}.previous`,
     staging = `${dest}.rollback-${randomUUID()}`;
@@ -188,10 +218,16 @@ export async function scan(
       break;
     }
     const variant = folders[path.basename(dir).toLowerCase()];
-    if (variant && (await exists(path.join(dir, 'Interface', 'AddOns')))) {
+    const build = variant ? await gameBuild(dir, variant) : {};
+    if (
+      variant &&
+      (build.interfaceVersion || (await exists(path.join(dir, 'Interface', 'AddOns'))))
+    ) {
       const addons: Installation['addons'] = [];
       const addonRoot = path.join(dir, 'Interface', 'AddOns');
-      for (const entry of (await fs.readdir(addonRoot, { withFileTypes: true })).slice(0, 500)) {
+      for (const entry of (
+        await fs.readdir(addonRoot, { withFileTypes: true }).catch(() => [])
+      ).slice(0, 500)) {
         if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
         try {
           const p = path.join(addonRoot, entry.name);
@@ -213,7 +249,7 @@ export async function scan(
           warnings.push(`Could not read addon ${entry.name}.`);
         }
       }
-      installations.push({ path: dir, variant, addons });
+      installations.push({ path: dir, variant, addons, ...build });
       continue;
     }
     if (depth >= 6) continue;

@@ -97,3 +97,133 @@ test('wrong variant is refused before a download or sandbox write', async () => 
     githubProvider.latestRelease = old;
   }
 });
+test('fresh verified game is discovered without an AddOns directory; real install/update/remove preserves other data', async () => {
+  const { configureTarget } = library;
+  const root = path.join(temp, 'real-game'),
+    game = path.join(root, '_forever_');
+  await fs.mkdir(game, { recursive: true });
+  await fs.writeFile(
+    path.join(root, '.build.info'),
+    'Active!DEC:1|Version!STRING:0|Product!STRING:0\n1|1.60.1.71309|wowf\n',
+  );
+  const found = await library.scan(root);
+  assert.equal(found.installations[0].interfaceVersion, 16001);
+  assert.equal(found.installations[0].addons.length, 0);
+  await configureTarget('forever', game);
+  const addons = path.join(game, 'Interface', 'AddOns');
+  await fs.mkdir(path.join(game, 'WTF'));
+  await fs.writeFile(path.join(game, 'WTF', 'settings.txt'), 'keep me');
+  const oldFetch = globalThis.fetch,
+    oldLatest = githubProvider.latestRelease;
+  let version = 1,
+    compatible = true;
+  githubProvider.latestRelease = async () => ({
+    id: String(version),
+    tag: `v${version}`,
+    publishedAt: '',
+    url: '',
+    body: '',
+    assets: [
+      {
+        name: 'Addon.zip',
+        size: 10,
+        browser_download_url: 'https://github.com/example/addon/releases/download/v1/Addon.zip',
+      },
+    ],
+    metadata: [
+      {
+        filename: 'Addon.zip',
+        metadata: [{ flavor: 'forever', interface: compatible ? 16001 : 16000 }],
+      },
+    ],
+  });
+  globalThis.fetch = (async () =>
+    new Response(
+      zipSync({
+        'Addon/Addon.toc': strToU8(`## Version: ${version}`),
+        'Addon/main.lua': strToU8('payload ' + version),
+        'Addon_Options/Options.toc': strToU8('## Title: Options'),
+      }),
+    )) as typeof fetch;
+  try {
+    await fs.mkdir(path.join(addons, 'Addon'));
+    await fs.writeFile(path.join(addons, 'Addon', 'manual.txt'), 'not ours');
+    await assert.rejects(() => library.install('bigwigs', 'forever'), /not owned/);
+    assert.equal(await fs.readFile(path.join(addons, 'Addon', 'manual.txt'), 'utf8'), 'not ours');
+    await fs.rm(path.join(addons, 'Addon'), { recursive: true });
+    compatible = false;
+    await assert.rejects(() => library.install('bigwigs', 'forever'), /installed WoW build/);
+    compatible = true;
+    await library.install('bigwigs', 'forever');
+    assert.equal(await fs.readFile(path.join(addons, 'Addon', 'main.lua'), 'utf8'), 'payload 1');
+    assert.equal((await library.state()).installed[0].targetPath, await fs.realpath(game));
+    await fs.writeFile(path.join(addons, 'Addon', 'main.lua'), 'local edit');
+    version = 2;
+    await assert.rejects(() => library.install('bigwigs', 'forever'), /changed outside/);
+    await assert.rejects(() => library.remove('bigwigs', 'forever'), /changed outside/);
+    assert.equal(await fs.readFile(path.join(addons, 'Addon', 'main.lua'), 'utf8'), 'local edit');
+    await fs.writeFile(path.join(addons, 'Addon', 'main.lua'), 'payload 1');
+    const rename = fs.rename;
+    let failRecovery = false;
+    fs.rename = (async (from, to) => {
+      if (String(from).includes('/new/') && String(to).endsWith('/Addon_Options'))
+        throw new Error('Injected replacement failure');
+      if (failRecovery && String(from).includes('/old/'))
+        throw new Error('Injected recovery interruption');
+      return rename(from, to);
+    }) as typeof fs.rename;
+    try {
+      await assert.rejects(
+        () => library.install('bigwigs', 'forever'),
+        /Injected replacement failure/,
+      );
+      assert.equal(await fs.readFile(path.join(addons, 'Addon', 'main.lua'), 'utf8'), 'payload 1');
+      failRecovery = true;
+      await assert.rejects(
+        () => library.install('bigwigs', 'forever'),
+        /Injected recovery interruption/,
+      );
+    } finally {
+      fs.rename = rename;
+    }
+    await library.initialize();
+    assert.equal(await fs.readFile(path.join(addons, 'Addon', 'main.lua'), 'utf8'), 'payload 1');
+    assert.equal((await library.state()).installed[0].tag, 'v1');
+    assert.equal(
+      (await fs.readdir(addons)).some((n) => n.startsWith('.thumbforge-')),
+      false,
+    );
+    await library.install('bigwigs', 'forever');
+    assert.equal(await fs.readFile(path.join(addons, 'Addon', 'main.lua'), 'utf8'), 'payload 2');
+    await library.rollback('bigwigs', 'forever');
+    assert.equal(await fs.readFile(path.join(addons, 'Addon', 'main.lua'), 'utf8'), 'payload 1');
+    assert.equal((await library.state()).installed[0].pinned, true);
+    await fs.mkdir(path.join(addons, 'Unrelated'));
+    await fs.writeFile(path.join(addons, 'Unrelated', 'keep.txt'), 'keep');
+    await library.remove('bigwigs', 'forever');
+    assert.equal(await fs.readFile(path.join(game, 'WTF', 'settings.txt'), 'utf8'), 'keep me');
+    assert.equal(await fs.readFile(path.join(addons, 'Unrelated', 'keep.txt'), 'utf8'), 'keep');
+    assert.equal((await fs.readdir(addons)).includes('Addon'), false);
+    assert.equal((await fs.readdir(addons)).includes('Addon_Options'), false);
+    await library.initialize();
+    assert.equal((await library.state()).targets.forever, await fs.realpath(game));
+  } finally {
+    await configureTarget('forever', null);
+    globalThis.fetch = oldFetch;
+    githubProvider.latestRelease = oldLatest;
+  }
+});
+test('real target rejects symlinked Interface directory', async () => {
+  const root = path.join(temp, 'linked-game'),
+    game = path.join(root, '_retail_'),
+    external = path.join(temp, 'external');
+  await fs.mkdir(game, { recursive: true });
+  await fs.mkdir(external);
+  await fs.writeFile(
+    path.join(root, '.build.info'),
+    'Active!DEC:1|Version!STRING:0|Product!STRING:0\n1|12.2.0.1|wow\n',
+  );
+  await fs.symlink(external, path.join(game, 'Interface'), 'dir');
+  await assert.rejects(() => library.configureTarget('retail', game), /symbolic links/);
+  assert.deepEqual(await fs.readdir(external), []);
+});

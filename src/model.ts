@@ -43,6 +43,9 @@ export interface Installed {
   folders: string[];
   installedAt: string;
   pinned: boolean;
+  targetPath?: string;
+  interfaceVersion?: number;
+  folderHashes?: Record<string, string>;
 }
 export interface LocalAddon {
   folder: string;
@@ -54,6 +57,8 @@ export interface Installation {
   path: string;
   variant: Variant;
   addons: LocalAddon[];
+  build?: string;
+  interfaceVersion?: number;
 }
 export interface Activity {
   id: string;
@@ -65,4 +70,5 @@ export interface AppState {
   installed: Installed[];
   autoUpdate: boolean;
   activity: Activity[];
+  targets: Partial<Record<Variant, string>>;
 }

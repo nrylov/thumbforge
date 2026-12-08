@@ -1,6 +1,6 @@
 # Roadmap
 
-A [local proof of concept](proof-of-concept.md) now implements the initial UI, experimental browser gamepad navigation, curated GitHub catalog, read-only scan, and sandbox install/update/pin/rollback/automatic checks. Milestones below describe the full desktop product; native input, real-game integration, and distributable installers remain unfinished.
+A [local proof of concept](proof-of-concept.md) now implements the initial UI, experimental browser gamepad navigation, curated GitHub catalog, read-only scan, and sandbox plus real-game install/update/pin/rollback/automatic checks. macOS WoW Forever is the first live installation target. Milestones below describe the full desktop product; native input, broad cross-platform game integration, and distributable installers remain unfinished.
 
 ## 0. Foundations and access
 

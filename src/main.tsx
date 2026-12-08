@@ -38,7 +38,7 @@ import { compatibleAsset } from './compatibility';
 import './style.css';
 type Page = 'discover' | 'installed' | 'activity' | 'settings';
 const pages: Page[] = ['discover', 'installed', 'activity', 'settings'];
-const empty: AppState = { installed: [], autoUpdate: false, activity: [] };
+const empty: AppState = { installed: [], autoUpdate: false, activity: [], targets: {} };
 function App() {
   const [page, setPage] = useState<Page>('discover'),
     [variant, setVariant] = useState<Variant>('forever'),
@@ -73,6 +73,13 @@ function App() {
   catalogRef.current = catalog;
   autoRef.current = state.autoUpdate;
   const currentVariant = variants.find((v) => v.id === variant)!;
+  const targetPath = state.targets[variant];
+  const selectedInterface = targetPath
+    ? installations.find((i) => i.path === targetPath)?.interfaceVersion
+    : undefined;
+  const location = targetPath
+    ? `${currentVariant.label} addon folder`
+    : `${currentVariant.label} sandbox`;
   const modal = !!details || scanOpen || versionMenu || !!confirm || !!keyboard;
   const focusBefore = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -125,7 +132,17 @@ function App() {
         setRoots(r.roots);
         setSandbox(r.sandbox);
         setReady(true);
-        await Promise.allSettled(c.catalog.map(fetchRelease));
+        await Promise.allSettled([
+          ...c.catalog.map(fetchRelease),
+          api<{ installations: Installation[]; warnings: string[] }>('installations').then(
+            (found) => {
+              if (active) {
+                setInstallations(found.installations);
+                setScanWarnings(found.warnings);
+              }
+            },
+          ),
+        ]);
       } catch (e) {
         if (active) setConnectionError((e as Error).message);
       }
@@ -146,6 +163,11 @@ function App() {
     } finally {
       try {
         setState(await api<AppState>('state'));
+        const found = await api<{ installations: Installation[]; warnings: string[] }>(
+          'installations',
+        );
+        setInstallations(found.installations);
+        setScanWarnings(found.warnings);
       } catch {}
       busyRef.current = false;
       setBusy('');
@@ -159,18 +181,18 @@ function App() {
         setNotice({
           text:
             kind === 'install'
-              ? `${c.name} is ready in your ${currentVariant.label} sandbox.`
+              ? `${c.name} is ready in your ${location}.`
               : kind === 'pin'
                 ? 'Version pin saved.'
                 : kind === 'remove'
-                  ? 'Removed from sandbox.'
+                  ? 'Addon removed from the selected destination.'
                   : 'Previous version restored and pinned.',
         });
       },
     );
   }
   async function updateAll(target?: Variant) {
-    await run('Checking sandbox updates', async () => {
+    await run('Checking addon updates', async () => {
       const list = stateRef.current.installed.filter(
         (i) => !i.pinned && (!target || i.variant === target),
       );
@@ -193,8 +215,8 @@ function App() {
         text: failures.length
           ? `${updated} updated. ${failures.join(' ')}`
           : updated
-            ? `${updated} sandbox addon${updated === 1 ? '' : 's'} updated.`
-            : 'Your eligible sandbox addons are up to date.',
+            ? `${updated} addon${updated === 1 ? '' : 's'} updated.`
+            : 'Your eligible addons are up to date.',
         error: failures.length > 0,
       });
     });
@@ -230,9 +252,9 @@ function App() {
       (i) =>
         !i.pinned &&
         releases[i.projectId] &&
-        compatibleAsset(releases[i.projectId], variant) &&
+        compatibleAsset(releases[i.projectId], variant, selectedInterface) &&
         (releases[i.projectId].id !== i.releaseId ||
-          compatibleAsset(releases[i.projectId], variant)?.name !== i.assetName),
+          compatibleAsset(releases[i.projectId], variant, selectedInterface)?.name !== i.assetName),
     );
   const displayed = catalog.filter(
     (c) =>
@@ -257,7 +279,7 @@ function App() {
   const selectedRecord = details ? installed.find((i) => i.projectId === details.id) : undefined;
   function renderCard(c: CatalogEntry) {
     const r = releases[c.id],
-      asset = r && compatibleAsset(r, variant),
+      asset = r && compatibleAsset(r, variant, selectedInterface),
       i = installed.find((i) => i.projectId === c.id),
       error = releaseErrors[c.id],
       needsUpdate = i && r && asset && (i.releaseId !== r.id || i.assetName !== asset.name);
@@ -323,7 +345,7 @@ function App() {
               ) : (
                 <Download size={16} />
               )}{' '}
-              {i ? (needsUpdate ? 'Update' : 'Installed') : 'Try install'}
+              {i ? (needsUpdate ? 'Update' : 'Installed') : targetPath ? 'Install' : 'Try install'}
             </button>
           )}
         </div>
@@ -424,7 +446,7 @@ function App() {
           <div className="topbar-right">
             <span className="safe-pill">
               <ShieldCheck size={15} />
-              Sandbox mode
+              {targetPath ? 'WoW folder selected' : 'Sandbox mode'}
             </span>
             <button data-nav className="secondary compact" onClick={() => setScanOpen(true)}>
               <FolderSearch size={17} />
@@ -449,7 +471,7 @@ function App() {
                 {page === 'discover'
                   ? 'A small, curated collection. Direct from the people who build it.'
                   : page === 'installed'
-                    ? `Manage your ${currentVariant.label} sandbox. Your game folders stay untouched.`
+                    ? `Manage addons for ${location}.`
                     : page === 'activity'
                       ? 'Download results and errors from this server session.'
                       : 'A few useful controls for this first iteration.'}
@@ -470,8 +492,17 @@ function App() {
           <div className="sandbox-notice">
             <ShieldCheck size={18} />
             <span>
-              <strong>A safe place to try things.</strong> Real downloads install into a separate
-              sandbox. Nothing writes to WoW yet.
+              {targetPath ? (
+                <>
+                  <strong>Installing into WoW.</strong>
+                  <span className="path">{targetPath}/Interface/AddOns</span>
+                </>
+              ) : (
+                <>
+                  <strong>Sandbox mode.</strong> Scan and select your WoW installation to install
+                  into the game.
+                </>
+              )}
             </span>
           </div>
           {connectionError && (
@@ -534,7 +565,13 @@ function App() {
                 ))}
               </div>
               <div className="section-title">
-                <h2>{page === 'discover' ? 'The starter collection' : 'Sandbox addons'}</h2>
+                <h2>
+                  {page === 'discover'
+                    ? 'The starter collection'
+                    : targetPath
+                      ? 'Installed addons'
+                      : 'Sandbox addons'}
+                </h2>
                 <span>{currentVariant.label} · GitHub Releases</span>
               </div>
               {!ready && !connectionError ? (
@@ -550,12 +587,12 @@ function App() {
                   <h3>
                     {query || category !== 'All addons'
                       ? 'No matching addons'
-                      : 'Your sandbox is a clean slate.'}
+                      : 'No addons installed here yet.'}
                   </h3>
                   <p>
                     {query || category !== 'All addons'
                       ? 'Try another search or category.'
-                      : 'Head to Discover and try a compatible addon. Installs stay separate for each WoW version.'}
+                      : 'Head to Discover and install a compatible addon into the selected destination.'}
                   </p>
                   <button
                     data-nav
@@ -580,7 +617,7 @@ function App() {
                 <section className="local-section">
                   <div className="section-title">
                     <h2>
-                      On your device <span className="read-only">READ ONLY</span>
+                      WoW installations <span className="read-only">LOCAL</span>
                     </h2>
                     <button data-nav className="text-button" onClick={() => setScanOpen(true)}>
                       Scan folders
@@ -598,9 +635,28 @@ function App() {
                         <div key={i.path} className="local-install">
                           <h3>
                             {variants.find((v) => v.id === i.variant)?.label}{' '}
-                            <span>Folder-based candidate · build unverified</span>
+                            <span>
+                              {i.build
+                                ? `Verified Battle.net build ${i.build}`
+                                : 'Folder-based candidate · build unverified'}
+                            </span>
                           </h3>
                           <p className="path">{i.path}</p>
+                          <button
+                            data-nav
+                            className="secondary"
+                            disabled={!!busy || !i.interfaceVersion || targetPath === i.path}
+                            onClick={() =>
+                              void run('Selecting WoW installation', async () => {
+                                setState(await api('target', { variant: i.variant, path: i.path }));
+                                setNotice({ text: 'Installs now target this WoW addon folder.' });
+                              })
+                            }
+                          >
+                            {targetPath === i.path
+                              ? 'Selected destination'
+                              : 'Use this installation'}
+                          </button>
                           {i.addons.length === 0 ? (
                             <p>No addon TOCs found.</p>
                           ) : (
@@ -609,7 +665,15 @@ function App() {
                                 <div key={a.folder}>
                                   <strong>{a.title}</strong>
                                   <span>{a.version}</span>
-                                  <span>Unmanaged</span>
+                                  <span>
+                                    {installed.some(
+                                      (record) =>
+                                        record.folders.includes(a.folder) &&
+                                        record.targetPath === i.path,
+                                    )
+                                      ? 'Managed by Thumbforge'
+                                      : 'Unmanaged'}
+                                  </span>
                                 </div>
                               ))}
                             </div>
@@ -656,7 +720,7 @@ function App() {
                 <div className="empty">
                   <History size={32} />
                   <h3>Nothing to report yet.</h3>
-                  <p>Install a sandbox addon to start your activity history.</p>
+                  <p>Install an addon to start your activity history.</p>
                 </div>
               )}
             </div>
@@ -666,8 +730,8 @@ function App() {
               <section className="settings-panel">
                 <h2>Automatic updates</h2>
                 <p>
-                  Check installed, unpinned sandbox addons every 15 minutes while this browser tab
-                  is open. Closed tabs do not schedule updates. There is no background service.
+                  Check installed, unpinned addons every 15 minutes while this browser tab is open.
+                  Closed tabs do not schedule updates. There is no background service.
                 </p>
                 <button
                   data-nav
@@ -681,7 +745,7 @@ function App() {
                     })
                   }
                 >
-                  <span>Update sandbox addons automatically</span>
+                  <span>Update addons automatically</span>
                   <span className={`toggle ${state.autoUpdate ? 'on' : ''}`}>
                     <i />
                   </span>
@@ -692,7 +756,7 @@ function App() {
                   disabled={!!busy || !ready}
                   onClick={() => void updateAll()}
                 >
-                  Check all sandbox versions now
+                  Check all selected destinations now
                 </button>
               </section>
               <section className="settings-panel">
@@ -723,8 +787,9 @@ function App() {
                 <p>Sandbox downloads and settings are stored here:</p>
                 <code className="path">{sandbox || 'Connecting…'}</code>
                 <p>
-                  Game scanning is read-only. Sandbox packages are not yet written into a playable
-                  WoW installation.
+                  {targetPath
+                    ? `Installs and updates target ${targetPath}/Interface/AddOns. Close WoW before changing addons. Only owned, unmodified folders are replaced.`
+                    : 'No WoW installation selected for this version. Downloads stay in the sandbox.'}
                 </p>
               </section>
               <section className="settings-panel">
@@ -889,7 +954,7 @@ function App() {
                       <span>
                         {v.label}
                         <small>
-                          {state.installed.filter((i) => i.variant === v.id).length} sandbox addons
+                          {state.installed.filter((i) => i.variant === v.id).length} addons
                         </small>
                       </span>
                       {v.id === variant && <Check size={20} />}
@@ -959,8 +1024,8 @@ function App() {
                   <h2 id="dialog-title">Remove {confirm.name}?</h2>
                 </div>
                 <p className="muted">
-                  This removes its sandbox package and previous-version backup for{' '}
-                  {currentVariant.label}. Your WoW installation is untouched.
+                  This removes {confirm.name} from your {location}. Only its owned addon folders are
+                  removed; game settings are preserved.
                 </p>
                 <div className="dialog-actions">
                   <button data-nav className="secondary" onClick={() => setConfirm(null)}>
@@ -976,7 +1041,7 @@ function App() {
                       void action(c, 'remove');
                     }}
                   >
-                    Remove from sandbox
+                    Remove addon
                   </button>
                 </div>
               </>
@@ -1014,7 +1079,7 @@ function App() {
                       <strong>{releases[details.id]?.tag || 'Unavailable'}</strong>
                     </span>
                     <span>
-                      Sandbox version<strong>{selectedRecord?.tag || 'Not installed'}</strong>
+                      Installed version<strong>{selectedRecord?.tag || 'Not installed'}</strong>
                     </span>
                   </div>
                   <div className="dialog-actions">
@@ -1034,17 +1099,22 @@ function App() {
                       disabled={
                         !!busy ||
                         !releases[details.id] ||
-                        !compatibleAsset(releases[details.id], variant) ||
+                        !compatibleAsset(releases[details.id], variant, selectedInterface) ||
                         (!!selectedRecord &&
                           (selectedRecord.pinned ||
                             (selectedRecord.releaseId === releases[details.id]?.id &&
                               selectedRecord.assetName ===
-                                compatibleAsset(releases[details.id], variant)?.name)))
+                                compatibleAsset(releases[details.id], variant, selectedInterface)
+                                  ?.name)))
                       }
                       onClick={() => void action(details, 'install')}
                     >
                       <Download size={17} />
-                      {selectedRecord ? 'Update sandbox' : 'Install in sandbox'}
+                      {selectedRecord
+                        ? 'Update addon'
+                        : targetPath
+                          ? 'Install into WoW'
+                          : 'Install in sandbox'}
                     </button>
                   </div>
                   {selectedRecord && (
